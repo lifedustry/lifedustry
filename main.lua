@@ -1,9 +1,9 @@
 local SceneManager = require("engine.scene_manager")
 local assets = require("engine.assets")
-local dev = require("src.core.system.dev")
+local dev = require("src.system.dev")
 local screen = require("engine.screen")
 local gui = require("engine.gui")
-local args = require("src.core.system.args")
+local args = require("src.system.args")
 local locales = require("engine.locales")
 
 ---@type boolean

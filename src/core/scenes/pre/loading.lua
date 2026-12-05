@@ -2,7 +2,7 @@ local screen = require("engine.screen")
 local assets = require("engine.assets")
 local ui = require("engine.ui")
 local SceneManager = require("engine.scene_manager")
-local args = require("src.core.system.args")
+local args = require("src.system.args")
 
 
 local loading = {}

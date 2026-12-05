@@ -1,26 +1,12 @@
-# May be fairly outdated.
+# Scenes
 
-# scenes
+This folder is scanned by `engine/scene_manager.lua`.
 
-scenes is managed by the scene manager (PS: its fucking logic)
+Scenes are grouped by context:
 
-```lua
-local api = {}
+- `pre/` – startup/loading
+- `menu/` – menus
+- `game/` – in-game states
+- root – test/dev scenes
 
--- plzzzz set 
-function api.load()
- --first code to run when the scene is loaded
-end
-
-function api.draw()
- --code for drawing the scene
-end
-
-function api.update(dt) --dt is deltatime the time since the last frame
- --code for updating the scene
-end
-
-return api
-```
-
-look at this example of scene
+See [`src/README.md`](../../README.md) for the scene template and naming rules.

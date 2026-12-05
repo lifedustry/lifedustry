@@ -1,62 +1,67 @@
-# This one documentation may be fairly outdated since the refactor(?)
+# Source layout
+
+```
+src/
+├── core/            # Engine-coupled runtime code
+│   ├── camera.lua
+│   ├── event.lua
+│   ├── map.lua
+│   ├── player.lua
+│   ├── time.lua
+│   └── scenes/      # Scenes auto-discovered by engine/scene_manager.lua
+├── data/            # Static game data (items, blocks, entities, locales, …)
+├── net/             # Multiplayer client and server
+├── system/          # Launch arguments and developer tools
+└── ui/              # UI code
+    └── hud/         # HUD: hud.lua, hotbar.lua, hpbar.lua
+```
+
+The `engine/` submodule declares some paths itself. Keep these locations stable:
+
+- `src/core/camera.lua`, `src/core/player.lua`, `src/core/time.lua`
+- `src/core/scenes/`
+- `src/data/items.lua`, `src/data/blocks.lua`, `src/data/entities.lua`
+- `src/data/locales/<lang>.lua`
 
 # Scenes
 
-In Lifedustry, game states (such as the main menu, the game world, or a settings screen) are called **scenes**. The `scene_manager` is responsible for loading and switching between these scenes.
+In Lifedustry, game states (main menu, game world, settings, …) are called **scenes**. The `engine/scene_manager.lua` module discovers and switches between them.
 
-This guide explains how to create your own scene.
+A scene is a Lua module returning a table with `load()`, `update(dt)` and `draw()` functions:
 
-## How to Create a New Scene
-
-Creating a new scene involves two main steps: creating the scene file and then registering it with the `scene_manager`.
-
-### 1. Create the Scene File
-
-First, create a new `.lua` file in this folder (`src/scene/`). The filename will be the name of your scene. For example, let's create `my_great_scene.lua`.
-
-This file must return a table containing three functions: `load()`, `update(dt)`, and `draw()`. You can use the template below.
-
-**File: `src/scene/my_great_scene.lua`**
 ```lua
 local my_great_scene = {}
 
--- This function is called once when the scene is loaded.
--- Use it to initialize variables, load scene-specific assets, etc.
 function my_great_scene.load()
     print("My Great Scene is loading!")
 end
 
--- This function is called every frame.
--- 'dt' (delta time) is the time in seconds since the last frame.
--- Use it for game logic, such as moving characters or updating animations.
 function my_great_scene.update(dt)
-    -- Your game logic here
+    -- game logic
 end
 
--- This function is also called every frame, after update().
--- Use it to draw everything related to this scene to the screen.
 function my_great_scene.draw()
     love.graphics.print("Welcome to My Great Scene!", 400, 300)
 end
 
 return my_great_scene
-
 ```
 
-### 2. Register the Scene
+## Where to put it
 
-Now that you have your scene file, you need to let the `scene_manager` know about it. Open `src/scene/scene_manager.lua` and add a new entry for your scene in the `api.list` table.
+Create the file in one of the scanned folders:
 
-### 3. Test Your Scene
+- `src/core/scenes/pre/`
+- `src/core/scenes/menu/`
+- `src/core/scenes/game/`
+- `src/core/scenes/` (root, for test/dev scenes)
 
-You can now launch the game and load your scene directly using a command-line argument. This is useful for testing.
+The filename becomes the scene name. `src/core/scenes/menu/play.lua` is the scene `play`.
+
+No manual registration is needed: `scene_manager` scans these folders on load.
+
+## Test it
 
 ```bash
 love ./ --scene my_great_scene
-
 ```
-
-This will bypass the default loading flow and start your scene immediately.
-
-
-

@@ -4,7 +4,7 @@ local gui = require("engine.gui")
 local SceneManager = require("engine.scene_manager")
 local assets = require("engine.assets")
 local map = require("src.core.map")
-local client = require("src.core.multiplayer.client")
+local client = require("src.net.client")
 
 local play_online = {}
 

@@ -1,5 +1,5 @@
-local hotbar = require("src.core.hud.hotbar")
-local hpbar = require("src.core.hud.hpbar")
+local hotbar = require("src.ui.hud.hotbar")
+local hpbar = require("src.ui.hud.hpbar")
 
 local hud = {}
 

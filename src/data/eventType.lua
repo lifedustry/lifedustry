@@ -1,7 +1,7 @@
 eventType = {}
 
 
-eventType.season
+eventType.season = {}
 
 
 
