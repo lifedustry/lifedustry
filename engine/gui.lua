@@ -240,6 +240,12 @@ function gui.keypressed(key)
 		gui.unselect()
 		if v.callback then v.callback() end
 		return true
+	elseif key == "v" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
+		local text = love.system and love.system.getClipboardText and love.system.getClipboardText()
+		if text and text ~= "" then
+			v.text = (v.text or "") .. text:gsub("[\r\n]+", " ")
+		end
+		return true
 	elseif key == "backspace" then
 		-- Remove the last character.
 		v.text = string.sub(v.text or "", 1, -2)
