@@ -29,6 +29,8 @@ local pauseDown = false
 --- Reads the connection fields from the menu GUI and connects to the server.
 function game.load()
     mobs.network_client = client
+    map.network_client = client
+    map.reset(nil)
     if game.singleplayer then
         client.host_ip = "127.0.0.1"
         client.local_username = "Host"

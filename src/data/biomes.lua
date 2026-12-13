@@ -2,11 +2,11 @@
     biomes.lua — biome table used by the map generator.
 
     Each biome matches a range of the two noise fields (temperature and height)
-    and defines its ground block (`floor`) and its mob type (`mob`). Biomes are
-    checked in array order (1, 2, 3, ...), so the first match wins — the index
-    therefore acts as a priority level.
+    and defines its ground block (`floor`) and its mob type (`mob`). Specific
+    biomes are checked in array order; the biome marked `default` is used only
+    when no specific biome matches.
 ]]
-biomes = {}
+local biomes = {}
 
 biomes[1] = {
     noises = {
@@ -14,7 +14,8 @@ biomes[1] = {
         height = {min = 0, max = 1}
     },
     mob = "chicken",
-    floor = "grass"
+    floor = "grass",
+    default = true,
 }
 
 

@@ -9,6 +9,9 @@ local protocol = require("engine.protocol")
 local enet = require("enet")
 local entity_definitions = require("src.data.entities")
 local item_definitions = require("src.data.items")
+local block_definitions = require("src.data.blocks")
+local worldgen = require("src.core.worldgen")
+local TILE_SIZE = 64
 
 local server = {
 	player = {},
@@ -16,6 +19,8 @@ local server = {
 	next_player_id = 0,
 	next_entity_id = 0,
 	snapshot_timer = 0,
+	map_edits = {},
+	sent_tiles = {},
 }
 
 local function send_player(peer, player)
@@ -33,6 +38,72 @@ local function broadcast(packet, except_peer)
 	for peer in pairs(server.player) do
 		if peer ~= except_peer then peer:send(encoded) end
 	end
+end
+
+local function tile_key(ix, iy)
+	return ix .. "," .. iy
+end
+
+local function get_tile(ix, iy)
+	local edit = server.map_edits[tile_key(ix, iy)]
+	if edit then return edit.block, edit.rotation end
+	return worldgen.block_at(server.seed, ix, iy), 0
+end
+
+local function send_tile_batch(peer, tiles)
+	if #tiles == 0 then return end
+	local records = {}
+	for i, tile in ipairs(tiles) do
+		records[i] = table.concat({ tile.ix, tile.iy, tile.block, tile.rotation }, ",")
+	end
+	peer:send(protocol.code({ action = "map_chunk", tiles = table.concat(records, "|") }))
+end
+
+local function sync_map(peer, player, radius_x, radius_y)
+	if not player or not player.initialized then return end
+	local rx = math.max(3, math.min(32, math.floor(tonumber(radius_x) or 8)))
+	local ry = math.max(3, math.min(32, math.floor(tonumber(radius_y) or 6)))
+	local center_x, center_y = math.floor(player.x / TILE_SIZE), math.floor(player.y / TILE_SIZE)
+	local sent = server.sent_tiles[peer] or {}
+	server.sent_tiles[peer] = sent
+	local batch = {}
+
+	local function flush()
+		send_tile_batch(peer, batch)
+		batch = {}
+	end
+
+	for ix = center_x - rx, center_x + rx do
+		for iy = center_y - ry, center_y + ry do
+			local key = tile_key(ix, iy)
+			if not sent[key] then
+				sent[key] = true
+				local block, rotation = get_tile(ix, iy)
+				batch[#batch + 1] = { ix = ix, iy = iy, block = block, rotation = rotation }
+				if #batch >= 96 then flush() end
+			end
+		end
+	end
+	flush()
+end
+
+local function place_block(peer, data)
+	local player = server.player[peer]
+	local ix, iy = tonumber(data.ix), tonumber(data.iy)
+	local block_name = data.block
+	local block = block_definitions[block_name]
+	if not player or not player.initialized or not ix or not iy or not block then return end
+	if ix ~= math.floor(ix) or iy ~= math.floor(iy) then return end
+
+	local dx = (ix - math.floor(player.x / TILE_SIZE)) * TILE_SIZE
+	local dy = (iy - math.floor(player.y / TILE_SIZE)) * TILE_SIZE
+	if dx * dx + dy * dy > (32 * TILE_SIZE) ^ 2 then return end
+
+	local rotation = block.rotatable and (math.floor(tonumber(data.rotation) or 0) % 4) or 0
+	local key = tile_key(ix, iy)
+	server.map_edits[key] = { block = block_name, rotation = rotation }
+	for other_peer, sent in pairs(server.sent_tiles) do sent[key] = true end
+	broadcast({ action = "map_tile", ix = ix, iy = iy, block = block_name, rotation = rotation })
 end
 
 local function broadcast_entity(entity)
@@ -231,6 +302,8 @@ function server.start(seed, address)
 	server.entities = {}
 	server.next_entity_id = 0
 	server.snapshot_timer = 0
+	server.map_edits = {}
+	server.sent_tiles = {}
 	return true
 end
 
@@ -251,6 +324,7 @@ function server.update(timeout, dt)
 				y = 0,
 				initialized = false,
 			}
+			server.sent_tiles[event.peer] = {}
 			event.peer:send(protocol.code({
 				type = "welcome",
 				id = server.next_player_id,
@@ -276,6 +350,8 @@ function server.update(timeout, dt)
 				if x and y and math.abs(x - player.x) <= 1200 and math.abs(y - player.y) <= 1200 then
 					spawn_entity({ type = data.entity_type, item = data.item, x = x, y = y, rotation = data.rotation })
 				end
+			elseif data.action == "place_block" then
+				place_block(event.peer, data)
 			elseif data.action == "damage" then
 				apply_entity_damage(event.peer, data)
 			elseif player then
@@ -295,12 +371,14 @@ function server.update(timeout, dt)
 
 					player.x, player.y = x, y
 					broadcast({ type = "player", id = player.id, username = player.username, x = x, y = y }, event.peer)
+					sync_map(event.peer, player, data.radius_x, data.radius_y)
 				end
 			end
 		elseif event.type == "disconnect" then
 			local player = server.player[event.peer]
 			if player then broadcast({ type = "leave", id = player.id }, event.peer) end
 			server.player[event.peer] = nil
+			server.sent_tiles[event.peer] = nil
 		end
 		event = host:service(0)
 	end
@@ -316,6 +394,8 @@ function server.stop()
 	server.next_player_id = 0
 	server.next_entity_id = 0
 	server.snapshot_timer = 0
+	server.map_edits = {}
+	server.sent_tiles = {}
 end
 
 -- Running this file directly still starts the standalone LAN server.

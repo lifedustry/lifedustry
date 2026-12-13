@@ -32,7 +32,6 @@ local itemType = {
     block = {
         onUse = function(item)
             local map = require("src.core.map")
-            local blocks = require("src.data.blocks")
             local camera = require("src.core.camera")
             local screen = require("engine.screen")
 
@@ -43,10 +42,7 @@ local itemType = {
             local x_place = math.floor(world_x / 64)
             local y_place = math.floor(world_y / 64)
 
-            local key = x_place .. "," .. y_place
-            map.world[key] = blocks[item].texture
-            -- A rotatable block keeps the rotation chosen with a / e.
-            map.rotation[key] = (blocks[item].rotatable and map.place_rotation) or 0
+            map.place_block(x_place, y_place, item, map.place_rotation)
         end,
     },
 }

@@ -53,7 +53,7 @@ end
 local function receive_packet(data)
     if data.type == "welcome" then
         client.player_id = tonumber(data.id)
-        map.seed = tonumber(data.seed) or map.seed
+        map.reset(data.seed)
     elseif data.type == "player" then
         local id = tonumber(data.id)
         local x, y = tonumber(data.x), tonumber(data.y)
@@ -76,10 +76,17 @@ local function receive_packet(data)
         local id = tonumber(data.id)
         if id then remove_remote_player(id) end
     elseif data.seed then
-        map.seed = tonumber(data.seed)
+        map.reset(data.seed)
     end
 
-    if data.action == "entity_state" then
+    if data.action == "map_chunk" then
+        for record in tostring(data.tiles or ""):gmatch("[^|]+") do
+            local ix, iy, block_name, rotation = record:match("^(-?%d+),(-?%d+),([^,]+),(-?%d+)$")
+            if ix and iy then map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation)) end
+        end
+    elseif data.action == "map_tile" then
+        map.set_tile(tonumber(data.ix), tonumber(data.iy), data.block, tonumber(data.rotation))
+    elseif data.action == "entity_state" then
         local id = tonumber(data.entity_id)
         local x, y = tonumber(data.x), tonumber(data.y)
         if not id or not x or not y then return end
@@ -126,6 +133,18 @@ function client.request_damage(entity_id, amount)
         action = "damage",
         entity_id = entity_id,
         amount = amount,
+    }))
+    return true
+end
+
+function client.request_place_block(ix, iy, block_name, rotation)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "place_block",
+        ix = ix,
+        iy = iy,
+        block = block_name,
+        rotation = rotation or 0,
     }))
     return true
 end
@@ -196,11 +215,16 @@ function client.update(dt)
     if client.connected then
         client.send_timer = (client.send_timer or 0) + (dt or 0)
         if not client.sent_initial or client.send_timer >= SEND_INTERVAL then
+            local screen = require("engine.screen")
+            local camera = require("src.core.camera")
+            local zoom = math.max(camera.zoom or 1, 0.1)
             client.server:send(protocol.code({
                 type = "move",
                 username = client.local_username,
                 x = player.x,
                 y = player.y,
+                radius_x = math.ceil(screen.width / zoom / 128) + 2,
+                radius_y = math.ceil(screen.height / zoom / 128) + 2,
             }))
             client.sent_initial = true
             client.send_timer = 0

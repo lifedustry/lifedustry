@@ -9,6 +9,7 @@
 
 local biomes = require("src.data.biomes")
 local blocks = require("src.data.blocks")
+local worldgen = require("src.core.worldgen")
 local screen = require("engine.screen")
 local mobs = require("engine.mobs")
 local assets = require("engine.assets")
@@ -29,6 +30,28 @@ map.rotation = {}
 
 --- Rotation applied to the next placed block. Cycled with the a / e keys.
 map.place_rotation = 0
+map.network_client = nil
+
+function map.reset(seed)
+    map.world = {}
+    map.rotation = {}
+    map.seed = tonumber(seed)
+end
+
+function map.set_tile(ix, iy, block_name, rotation)
+    if not blocks[block_name] then return false end
+    local key = math.floor(ix) .. "," .. math.floor(iy)
+    map.world[key] = block_name
+    map.rotation[key] = blocks[block_name].rotatable and (tonumber(rotation) or 0) % 4 or 0
+    return true
+end
+
+function map.place_block(ix, iy, block_name, rotation)
+    if map.network_client and map.network_client.host then
+        return map.network_client.request_place_block(ix, iy, block_name, rotation)
+    end
+    return map.set_tile(ix, iy, block_name, rotation)
+end
 
 --- Generates a tile if it does not exist yet, and returns its texture.
 --- Biome selection is driven by two value-noise fields (height + temperature).
@@ -38,18 +61,7 @@ map.place_rotation = 0
 local function getOrGenerateTile(ix, iy)
     local key = ix .. "," .. iy
     if not map.world[key] then
-        -- Low-frequency noise: 0..1, stable for a given seed and coordinate.
-        local height = love.math.noise((ix + map.seed) / 100, (iy + map.seed) / 100)
-        local temp = love.math.noise((ix + map.seed) / 200, (iy + map.seed) / 200)
-
-        -- First biome whose height and temperature ranges both match wins.
-        for list, _ in ipairs(biomes) do
-            if height > biomes[list].noises.height.min and height < biomes[list].noises.height.max then
-                if temp > biomes[list].noises.temperature.min and temp < biomes[list].noises.temperature.max then
-                    map.world[key] = blocks[biomes[list].floor].texture
-                end
-            end
-        end
+        map.world[key] = worldgen.block_at(map.seed, ix, iy)
     end
 
     return map.world[key]
@@ -70,9 +82,12 @@ function map.update(camera_x, camera_y, dt)
     local origin_y = math.floor(camera_y / TileSize)
 
     -- Generate every tile currently visible around the camera.
-    for ix = origin_x - half_w, origin_x + half_w do
-        for iy = origin_y - half_h, origin_y + half_h do
-            getOrGenerateTile(ix, iy)
+    local server_connected = map.network_client and map.network_client.host
+    if not server_connected then
+        for ix = origin_x - half_w, origin_x + half_w do
+            for iy = origin_y - half_h, origin_y + half_h do
+                getOrGenerateTile(ix, iy)
+            end
         end
     end
 
@@ -102,14 +117,8 @@ end
 ---@return number|nil rotation tile rotation in quarter turns (0..3)
 function map.block_at(x, y)
     local key = math.floor(x / TileSize) .. "," .. math.floor(y / TileSize)
-    local texture = map.world[key]
-    if not texture then return nil end
-
-    for name, block in pairs(blocks) do
-        if block.texture == texture then
-            return block, name, map.rotation[key] or 0
-        end
-    end
+    local name = map.world[key]
+    return name and blocks[name], name, map.rotation[key] or 0
 end
 
 --- Draws every visible tile, honouring its rotation and the day/night tint.
@@ -126,7 +135,8 @@ function map.draw(camera_x, camera_y, camera_zoom)
     for ix = origin_x - half_w, origin_x + half_w do
         for iy = origin_y - half_h, origin_y + half_h do
             local key = ix .. "," .. iy
-            local texture = map.world[key]
+            local block_name = map.world[key]
+            local texture = block_name and blocks[block_name] and blocks[block_name].texture
             if texture then
                 -- Day/night cycle: the whole world is tinted by the clock.
                 love.graphics.setColor(time.timer / 10000, time.timer / 10000, time.timer / 10000)
