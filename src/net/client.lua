@@ -1,18 +1,20 @@
 --[[
-    client.lua — multiplayer client built on ENet.
+    client.lua — multiplayer client built on the TCP transport (IPv4/IPv6).
 
-    connect() opens a connection to client.host_ip on port 9111. update() polls
+    connect() opens a connection to client.host_ip (IPv4, IPv6, hostname,
+    optionally "host:port" or "[v6]:port"; default port 9111). update() polls
     the connection, stores the world seed sent by the server, and streams the
     local player position back every frame.
 ]]
 
 local client = {}
-local enet = require("enet")
+local transport = require("src.net.transport")
 local map = require("src.core.map")
 local player = require("src.core.player")
 local protocol = require("engine.protocol")
 
 local SEND_INTERVAL = 1 / 20
+client.PORT = 9111
 client.remote_players = {}
 client.remote_entities = {}
 
@@ -152,8 +154,8 @@ end
 --- (Re)connects to the server. Destroys any previous host first.
 function client.connect()
     client.disconnect()
-    client.host = enet.host_create()
-    client.server = client.host:connect(client.host_ip .. ":9111")
+    client.host = transport.connect(client.host_ip, client.PORT)
+    client.server = client.host.peer
     client.connected = false
     client.send_timer = 0
     client.sent_initial = false
@@ -161,7 +163,7 @@ function client.connect()
     if client.local_username == "" then client.local_username = "player" end
 end
 
---- Closes the current ENet host and clears connection state.
+--- Closes the current transport host and clears connection state.
 function client.disconnect()
     if client.host then client.host:destroy() end
     client.host = nil

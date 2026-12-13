@@ -1,4 +1,4 @@
--- ENet server used by single-player and standalone multiplayer sessions.
+-- TCP server (IPv4/IPv6, see transport.lua) used by single-player and standalone multiplayer sessions.
 local standalone = ... == nil
 if standalone then
 	local script_dir = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or ""
@@ -6,7 +6,8 @@ if standalone then
 end
 
 local protocol = require("engine.protocol")
-local enet = require("enet")
+local transport = require("src.net.transport")
+local PORT = 9111
 local entity_definitions = require("src.data.entities")
 local item_definitions = require("src.data.items")
 local block_definitions = require("src.data.blocks")
@@ -288,12 +289,13 @@ local function simulate(dt)
 	end
 end
 
---- Starts an ENet server. Use 127.0.0.1 for local-only play.
+--- Starts the server. Use 127.0.0.1 for local-only play; nil, "*",
+--- "0.0.0.0" or "::" listen on every interface, IPv4 and IPv6.
 function server.start(seed, address)
 	server.stop()
-	local ok, host = pcall(enet.host_create, (address or "0.0.0.0") .. ":9111")
-	if not ok or not host then
-		print("server: could not bind " .. (address or "0.0.0.0") .. ":9111")
+	local host, err = transport.listen(address, PORT)
+	if not host then
+		print("server: could not bind " .. tostring(address or "*") .. " port " .. PORT .. ": " .. tostring(err))
 		return false
 	end
 
@@ -417,8 +419,8 @@ if standalone then
 		commands = command
 	end
 
-	assert(server.start(123, "0.0.0.0"), "server failed to start")
-	print("server starting at 0.0.0.0:9111")
+	assert(server.start(123, "*"), "server failed to start")
+	print("server listening on [" .. server.host.address .. "]:" .. PORT .. " (IPv4 + IPv6)")
 	print("seed = 123")
 	while true do
 		server.update(100, 0.1)
