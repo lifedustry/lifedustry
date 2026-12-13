@@ -1,3 +1,10 @@
+--[[
+    main.lua — main menu scene.
+
+    Shows the logo, a random fun fact, and three buttons: play (offline),
+    play online, and settings. Also starts the looping menu music.
+]]
+
 local screen = require("engine.screen")
 local assets = require("engine.assets")
 local gui = require("engine.gui")
@@ -5,9 +12,9 @@ local ui = require("engine.ui")
 local SceneManager = require("engine.scene_manager")
 local funfact = require("src.data.funfact")
 
-
 local main = {}
 
+--- Picks a fun fact, starts the music and builds the menu buttons.
 function main.load()
 	gui.reset()
     main.funfact = funfact.random()
@@ -18,7 +25,7 @@ function main.load()
 			text = locales.texts.play,
 			w = 230,
 			h = 35,
-			x = 50, 
+			x = 50,
 			y = 50,
 			width = 230,
 			height = 35,
@@ -29,7 +36,7 @@ function main.load()
 			text = locales.texts.play_online,
 			w = 230,
 			h = 35,
-			x = 50, 
+			x = 50,
 			y = 63,
 			width = 230,
 			height = 35,
@@ -40,7 +47,7 @@ function main.load()
 			text = locales.texts.settings,
 			w = 230,
 			h = 35,
-			x = 50, 
+			x = 50,
 			y = 75,
 			width = 230,
 			height = 35,
@@ -49,8 +56,9 @@ function main.load()
 		})
 end
 
+--- Draws the background, the logo, a fun fact and the buttons.
 function main.draw()
-	
+	-- Stretch the 640x480 background to the window size.
 	love.graphics.draw(assets.textures.bg, 0, 0, 0, screen.width/640, screen.height/480)
 
 	local logo = assets.textures.ui.logo
@@ -59,10 +67,11 @@ function main.draw()
 	ui.print_percent(locales.texts.funfact[main.funfact], 50, 22)
 
 	gui.draw()
-	
 end
 
-function main.update(dt) 
+--- Updates the GUI.
+---@param dt number seconds since the previous frame
+function main.update(dt)
 	gui.update(dt)
 end
 

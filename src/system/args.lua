@@ -1,3 +1,11 @@
+--[[
+    args.lua — command-line launch arguments.
+
+    Supported flags:
+      --scene <name>  start on the given scene instead of the main menu
+      --lang <code>   force a language ("en", "fr", ...)
+      --dev           enable dev mode (_G.DEV = true)
+]]
 local args = {}
 args.target_scene = nil
 

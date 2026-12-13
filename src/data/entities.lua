@@ -1,9 +1,21 @@
--- Entity definitions.
---
+--[[
+    entities.lua — entity prototypes, keyed by mob type.
+
+    mobs.create() copies the matching prototype, then every entity is updated
+    each frame by its own `update(dt, id)` where `id` is its index in
+    mobs.list. Optional fields:
+      * hp      — damaged by weapon hits; 0 triggers Ondead (or deletion)
+      * Ondead  — custom death behaviour (e.g. drop loot)
+      * offset  — draw origin, relative to the sprite
+    Prototypes are shared templates: all mutable state must live on the
+    instance (mobs.list[id]), never on the prototype itself.
+]]
 local entities = {
+    -- Wanders around, periodically throws a snowball at the player.
     snowman = {
         speed = 10,
         hp = 10,
+        -- Death: drop an apple where the snowman stood.
         Ondead = function (id)
             local mobs = require("engine.mobs")
             mobs.create({x = mobs.list[id].x, y = mobs.list[id].y, item = "apple", type = "item"})
@@ -17,6 +29,7 @@ local entities = {
             mobs.list[id].distance = math.exp(0.5 * math.log(dx * dx + dy * dy))
             mobs.apply_wandering(mobs.list[id], dt)
             mobs.list[id].timer = mobs.list[id].timer + 1 or 0
+            -- Every ~1000 frames, spawn a snowball going for the player.
             if mobs.list[id].timer > 1000 then
                 mobs.create({x = mobs.list[id].x, y = mobs.list[id].y, type = "snowball", rotation=1})
                 mobs.list[id].damaged = false
@@ -24,6 +37,7 @@ local entities = {
             end
         end
     },
+    -- Projectile: flies straight at the player, damages on contact.
     snowball = {
         hp = 1,
         speed = 1,
@@ -34,6 +48,8 @@ local entities = {
             mobs.list[id].dx = player.x - mobs.list[id].x
             mobs.list[id].dy = player.y - mobs.list[id].y
             mobs.list[id].distance = math.sqrt(mobs.list[id].dx * mobs.list[id].dx + mobs.list[id].dy * mobs.list[id].dy)
+
+            -- Compute the velocity once, based on the player's position.
             if not mobs.list[id].vx or not mobs.list[id].vy  then
                 if mobs.list[id].hp < 1 then
                     mobs.delete(id)
@@ -46,19 +62,24 @@ local entities = {
                     mobs.list[id].vy = 0
                 end
             end
+
+            -- Move straight ahead.
             mobs.list[id].x = mobs.list[id].x + mobs.list[id].vx
             mobs.list[id].y = mobs.list[id].y + mobs.list[id].vy
+
             if mobs.list[id].distance > 3000 then
-                mobs.delete(id)
+                mobs.delete(id) -- too far from the player: despawn
             elseif  mobs.list[id].x > player.x - 32 and
                     mobs.list[id].x < player.x + 32 and
                     mobs.list[id].y > player.y - 32 and
                     mobs.list[id].y < player.y + 32 then
+                -- Hit the player: despawn and deal damage.
                 mobs.delete(id)
                 player.hit(25)
             end
         end
     },
+    -- Passive animals that simply wander around.
     chicken = {
         hp = 5,
         speed = 10,
@@ -84,6 +105,7 @@ local entities = {
             mobs.apply_wandering(mobs.list[id], dt)
         end
     },
+    -- Bounces along the x axis while spinning.
     ball = {
         hp = 1,
         speed = 10,
@@ -97,6 +119,7 @@ local entities = {
             mobs.list[id].rotation = mobs.list[id].rotation + (dt * 2)
         end
     },
+    -- Item lying on the ground: bobs up and down, then is picked up.
     item = {
         speed = 10,
         offset = {x=0, y=0},
@@ -108,13 +131,18 @@ local entities = {
             local dx = mobs.list[id].x - player.x
             local dy = mobs.list[id].y - player.y
             mobs.list[id].distance = math.sqrt(dx * dx + dy * dy)
+
+            -- Vertical bobbing animation.
             mobs.list[id].offset.y = math.sin(mobs.list[id].timer * 0.1) * 20
+
+            -- Close enough: add to the inventory and despawn.
             if mobs.list[id].distance < 50 then
                 inventory.add(mobs.list[id].item, 1)
                 mobs.delete(id)
             end
         end
     },
+    -- Hostile chaser: runs at the player and hits on contact.
     run = {
         hp = 100,
         speed = 10,
@@ -127,14 +155,18 @@ local entities = {
             mobs.list[id].distance = math.sqrt(mobs.list[id].dx * mobs.list[id].dx + mobs.list[id].dy * mobs.list[id].dy)
             local run_speed = 300
             local safe_mob_distance = 300
+
             if mobs.list[id].distance < safe_mob_distance and mobs.list[id].distance > 0 then
+                -- Adjacent and the attack cooldown elapsed: hit the player.
                 if mobs.list[id].distance < 30 and mobs.list[id].timer > 100 then
                     player.hit(1)
                     mobs.list[id].timer = 0
                 end
+                -- Charge towards the player.
                 mobs.list[id].x = mobs.list[id].x + (mobs.list[id].dx / mobs.list[id].distance) * run_speed * dt
                 mobs.list[id].y = mobs.list[id].y + (mobs.list[id].dy / mobs.list[id].distance) * run_speed * dt
             else
+                -- Too far away: just wander.
                 mobs.apply_wandering(mobs.list[id], dt)
             end
         end

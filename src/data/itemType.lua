@@ -1,37 +1,54 @@
+--[[
+    itemType.lua — shared item behaviours, keyed by `item.type`.
+
+    items.lua sets each item's `type`; when the item is clicked the hotbar calls
+    itemType[type].onUse(itemKey). Types:
+      * "stat"  — permanently modifies a player stat (e.g. health)
+      * "block" — places a block in the world at the mouse position
+    Items of type "custom" are handled directly by their own onUse in items.lua.
+]]
+
 local items = require("src.data.items")
+
 local itemType = {
+    --- Stat item: adds `amount` to `player[stat]`.
     stat = {
         onUse = function(item)
             local player = require("src.core.player")
             local inventory = require("engine.inventory")
             local assets = require("engine.assets")
 
+            -- The stat name and the value are defined per item in items.lua.
             stat = items[inventory.list[inventory.selected].name].stat
             amount = items[inventory.list[inventory.selected].name].amount
             assets.audios.sfx.bell:stop()
-        	assets.audios.sfx.bell:play()
-            
+            assets.audios.sfx.bell:play()
+
             player[stat] = player[stat] + amount
-        end
+        end,
     },
+
+    --- Block item: writes the block texture (and its rotation) into the map.
     block = {
         onUse = function(item)
             local map = require("src.core.map")
             local blocks = require("src.data.blocks")
             local camera = require("src.core.camera")
             local screen = require("engine.screen")
-            
 
+            -- Convert the mouse position from screen space to world space,
+            -- taking the camera position and zoom into account.
             local world_x = (screen.mouse.x - screen.width / 2) / camera.zoom + camera.x
             local world_y = (screen.mouse.y - screen.height / 2) / camera.zoom + camera.y
             local x_place = math.floor(world_x / 64)
             local y_place = math.floor(world_y / 64)
-            print( x_place .. "," .. y_place )
-            map.world[ x_place .. "," .. y_place ] = blocks[item].texture
-        end
-    }
+
+            local key = x_place .. "," .. y_place
+            map.world[key] = blocks[item].texture
+            -- A rotatable block keeps the rotation chosen with a / e.
+            map.rotation[key] = (blocks[item].rotatable and map.place_rotation) or 0
+        end,
+    },
 }
-
-
 
 return itemType

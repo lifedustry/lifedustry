@@ -1,3 +1,8 @@
+--[[
+    en.lua — English translation strings.
+
+    Loaded by engine/locales.lua; every key is read as locales.texts.<key>.
+]]
 local en = {
     play = "Play",
     play_online = "Online",

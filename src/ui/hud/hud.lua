@@ -1,13 +1,24 @@
+--[[
+    hud.lua — heads-up display aggregator.
+
+    Draws and updates the standalone HUD widgets (hotbar, health bar). Keeping
+    them behind one module lets the scenes call hud.draw()/hud.update() without
+    knowing which widgets exist.
+]]
+
 local hotbar = require("src.ui.hud.hotbar")
 local hpbar = require("src.ui.hud.hpbar")
 
 local hud = {}
 
+--- Draws every HUD widget.
 function hud.draw()
     hotbar.draw()
     hpbar.draw()
 end
 
+--- Updates every HUD widget.
+---@param dt number seconds since the previous frame
 function hud.update(dt)
     hotbar.update(dt)
 end

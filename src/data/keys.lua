@@ -1,16 +1,24 @@
+--[[
+    keys.lua — central key bindings.
+
+    NOTE: this is intentionally a global, because several modules read it
+    without requiring it. The layout is AZERTY-friendly (z/q/s/d).
+]]
 keys = {camera = {}, player = {}, dev = {}, inventory = {}}
 
+-- Player movement.
 keys.player.up = "z"
 keys.player.left = "q"
 keys.player.down = "s"
 keys.player.right = "d"
 
+-- Camera zoom.
 keys.camera.zoomin = "i"
 keys.camera.zoomout = "o"
 
-
-keys.dev.farland = "f"
-keys.dev.restart = "r"
-keys.dev.speed = "lshift"
+-- Dev-only shortcuts.
+keys.dev.farland = "f"   -- teleport to the far lands
+keys.dev.restart = "r"   -- restart the game
+keys.dev.speed = "lshift" -- hold to run faster
 
 return keys

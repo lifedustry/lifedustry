@@ -1,3 +1,11 @@
+--[[
+    server.lua — standalone multiplayer server (run with LuaJIT + ENet + lanes).
+
+    Listens on 0.0.0.0:9111, sends the world seed to every new player, records
+    the last received position per peer, and runs console commands read on a
+    separate thread (via lanes).
+]]
+
 -- Allow running this file directly (from the repo root or from src/net/).
 local script_dir = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or ""
 package.path = package.path .. ";" .. script_dir .. "../../?.lua"
@@ -7,58 +15,46 @@ local protocol = require("engine.protocol")
 local enet = require "enet"
 
 
-
-
-
-
 local lanes = require("lanes")
 
 local channel = lanes.channel()
 
--- Thread lecteur
+-- Reader thread: pushes each line typed on stdin into the channel.
 local reader = lanes.gen("*", function(ch)
     while true do
-        local ligne = io.read()
-        if not ligne then ch:push(nil); break end
-        ch:push(ligne)
+        local line = io.read()
+        if not line then ch:push(nil); break end
+        ch:push(line)
     end
 end)
 reader(channel)
 
 
-
-
-
-
-
-
-
--- set the server
-local host = enet.host_create("0.0.0.0:9111") -- set the target of data to 0.0.0.0 (like all adresse) and port 9111
+-- Start the server.
+local host = enet.host_create("0.0.0.0:9111") -- listen on every interface, port 9111
 server = {}
 server.player = {}
 
 
-
--- starting print
+-- Startup message.
 print("server starting at 0.0.0.0:9111")
 print("seed = 123")
 
 
-
-while true do -- holy infinte loop
-    local event = host:service(100) -- time in ms to wait ?
+while true do -- main loop
+    local event = host:service(100) -- wait up to 100 ms for an event
     while event do
-        local seed = 123 -- seed to sent for test
-        
-        if event then -- if new thing on serv
+        local seed = 123 -- fixed test seed
+
+        if event then -- something happened on the server
 
             if event.type == "connect" then
-                event.peer:send(protocol.code({seed = 123})) -- send to the new player the seed
-                server.player[event.peer] = {} -- make a table 4 the new player
+                -- Send the seed to the new player and allocate its slot.
+                event.peer:send(protocol.code({seed = 123}))
+                server.player[event.peer] = {}
             end
-            
-            if event.type == "receive" then -- if new info in serv like pos and all
+
+            if event.type == "receive" then -- new data (position, ...)
                 local data = protocol.decode(event.data)
                 if server.player[event.peer] then
                     server.player[event.peer] = {x = data.x, y = data.y}
@@ -67,20 +63,12 @@ while true do -- holy infinte loop
                 end
             end
         end
-        event = host:service(0)
+        event = host:service(0) -- drain remaining events without waiting
     end
-    --shell for command
-    local input = channel:demand(0)   -- 0 = non bloquant
+
+    -- Console command handling (0 = non-blocking).
+    local input = channel:demand(0)
     if input then
         command[input].run()
     end
-    --io.write("# ")
-    --local input = io.read()
-    --print(io.read(2))
-    --if command[input] then
-        --
-    --else
-        --command.command_not_found.run()
-    --end
-
 end

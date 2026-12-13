@@ -1,3 +1,12 @@
+--[[
+    dev.lua — developer-mode helpers.
+
+    Only loaded when DEV is enabled. Provides an on-screen stats overlay, a few
+    destructive/debug hotkeys (teleport, restart, mass spawn, etc.) and live
+    speed/time tweaks. All hotkeys are disabled while a command is being typed,
+    so typing a word does not trigger them.
+]]
+
 local player = require("src.core.player")
 local mobs = require("engine.mobs")
 local screen = require("engine.screen")
@@ -6,15 +15,16 @@ local SceneManager = require("engine.scene_manager")
 local keys = require("src.data.keys")
 local time = require("src.core.time")
 local map = require("src.core.map")
+local gui = require("engine.gui")
 local dev = {}
 
---- Dev mode: prints a notice and disables VSync for raw FPS.
+--- Dev mode: prints a notice and disables VSync for raw FPS measurements.
 function dev.load()
     print("dev mode activated")
     love.window.setVSync(0)
 end
 
---- Draws an overlay with scene name, FPS, RAM, VRAM and draw-call counts.
+--- Draws an overlay with scene name, FPS, RAM, VRAM, draw calls and misc state.
 function dev.info()
     love.graphics.setColor(0.5, 0, 0.5)
     love.graphics.print("scene: " .. SceneManager.current, 10, 10)
@@ -28,9 +38,29 @@ function dev.info()
     love.graphics.setColor(1, 1, 1)
 end
 
---- Handles dev-only hotkeys every frame.
+--- True when the held item is a rotatable block (a/e then rotate it instead
+--- of triggering the dev shortcuts).
+---@return boolean
+local function holding_rotatable_block()
+    local inventory = require("engine.inventory")
+    local blocks = require("src.data.blocks")
+
+    local selected = inventory.list[inventory.selected]
+    local block = selected and selected.name and blocks[selected.name]
+
+    return block and block.rotatable
+end
+
+--- Installs the dev hotkeys (once per frame) and applies held-key modifiers.
 function dev.keycheck()
     function love.keyreleased(key)
+        -- While typing a command, dev shortcuts are disabled
+        -- (otherwise "convoyor" -> "r" would restart the game).
+        if gui.is_typing() then return end
+
+        -- a/e rotate the held block: do not trigger the dev shortcuts then.
+        if (key == "a" or key == "e") and holding_rotatable_block() then return end
+
         if key == keys.dev.farland then -- teleport to the far lands
             player.x = 1073741835
             player.y = 1073741835
@@ -39,48 +69,51 @@ function dev.keycheck()
             love.event.quit("restart")
         end
         if key == "u" then
+            -- Bring every entity onto the player.
             for _, mob in ipairs(mobs.list) do
                 mob.x = player.x
                 mob.y = player.y
             end
         end
-        if key == "t" then
-            SceneManager.switch("test")
-        end
         if key == "w" then
             error("yes its a error :3")
         end
-        if key == "e" then 
+        if key == "e" then
+            -- Re-roll the world seed.
             map.seed = love.math.random(0, 99999)
         end
-        if key == "a" then 
-        	mobs.create({x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "apple", type = "item"})
+        if key == "a" then
+            mobs.create({ x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "apple", type = "item" })
         end
 
-        if key == "m" then 
-        	mobs.create({x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "water", type = "item"})
+        if key == "m" then
+            mobs.create({ x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "water", type = "item" })
         end
-        
-        if key == "l" then 
-        	mobs.create({x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "slingshot", type = "item"})
+
+        if key == "l" then
+            mobs.create({ x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "slingshot", type = "item" })
         end
 
         if key == "b" then
+            -- Stress test: spawn 100 snowmen at the cursor.
             for i = 1, 100 do
-        	    mobs.create({x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, type = "snowman"})
+                mobs.create({ x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, type = "snowman" })
             end
         end
-        if key == "n" then -- spawn mob
-        	mobs.create({x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "turnip", type = "item"})
+        if key == "n" then -- spawn a turnip item
+            mobs.create({ x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "turnip", type = "item" })
         end
-        if key == "j" then -- spawn mob
-        	mobs.create({x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "rock", type = "item"})
+        if key == "j" then -- spawn a rock item
+            mobs.create({ x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "rock", type = "item" })
         end
-        if key == "g" then -- force GC
+        if key == "g" then -- force a garbage collection
             collectgarbage("collect")
             print("dev: garbage collected")
         end
     end
+
+    -- Held-key modifiers (checked every frame rather than on key release).
+    if not gui.is_typing() then
         if love.keyboard.isDown(keys.dev.speed) then
             player.speed = 5000
         else
@@ -91,11 +124,7 @@ function dev.keycheck()
         else
             time.speed = 50
         end
-
-       
-    
-
-
+    end
 end
 
 return dev
