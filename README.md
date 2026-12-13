@@ -16,6 +16,8 @@ https://github.com/user-attachments/assets/a10ddf67-41e2-4e24-96d7-bc44b8d854fa
 
 # Requirement
 
+To install LuaJIT, LuaRocks, and LuaSocket for the multiplayer server on a supported Linux distribution, run `./install_server_deps.sh`.
+
 GPU : OpenGL 2.1 ou OpenGL ES 2-capable graphics
 
 Windows Vista x86 (32 Bits) or more

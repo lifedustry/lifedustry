@@ -16,6 +16,24 @@
     reliable and ordered (TCP).
 ]]
 
+--[[
+	transport.lua — small TCP transport over LuaSocket (replaces ENet).
+
+	Supports IPv4 and IPv6. A server listening on "0.0.0.0", "::", "*" or nil
+	opens a dual-stack socket so both IPv4 and IPv6 clients can connect.
+
+	The API mirrors the subset of ENet used by the game:
+		local host = transport.listen(address, port)      -- server
+		local host = transport.connect(address, port)     -- client (host.peer)
+		local event = host:service(timeout_ms)            -- {type, peer, data}
+		peer:send(string)
+		host:destroy()
+
+	Event types: "connect", "receive", "disconnect".
+	Messages are framed with a 4-byte big-endian length prefix; delivery is
+	reliable and ordered (TCP).
+]]
+
 local home = os.getenv("HOME") or os.getenv("USERPROFILE")
 if home then
 	local luarocks = home .. "/.luarocks"
