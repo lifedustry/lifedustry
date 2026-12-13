@@ -194,7 +194,7 @@ function mobs.damage(id, amount)
     end
 end
 
---- Draws every visible entity: its name label, then its sprite.
+--- Draws every visible entity and its name label.
 function mobs.draw()
     local camera = require("src.core.camera")
     for _, mob in ipairs(mobs.list) do
@@ -203,10 +203,6 @@ function mobs.draw()
         and mob.x < (((screen.width / camera.zoom)/2) + camera.x)
         and mob.y > ((0 - (screen.height / camera.zoom)/2) + camera.y)
         and mob.y < (((screen.height / camera.zoom)/2) + camera.y) then
-        if mob.name then
-            ui.print_centered(tostring(mob.name), mob.x, mob.y - 20)
-        end
-
         -- Items on the ground use their item icon; other mobs use their
         -- entity sprite (falling back to the player sprite).
         if mob.type == "item" then
@@ -220,6 +216,9 @@ function mobs.draw()
         local s = assets.scale(mobs.currentTexture, 64) -- same size as tiles
         love.graphics.draw(mobs.currentTexture, mob.x, mob.y, 0, s, s, mob.offset.x, mob.offset.y)
         love.graphics.setColor(1, 1, 1, 1)
+        if mob.name then
+            ui.print_centered(tostring(mob.name), mob.x, mob.y - 20)
+        end
     end
     end
 end
