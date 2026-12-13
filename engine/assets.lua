@@ -1,0 +1,142 @@
+--[[
+    assets.lua — central texture and audio registry.
+
+    assets.textures holds images in two shapes at once:
+      * flat keys    — assets.textures.grass, assets.textures.player, ...
+      * folder nodes — assets.textures.block.grass, assets.textures.ui.button, ...
+    This makes it possible to look images up by short name from anywhere.
+
+    assets.audios holds sound effects (sfx) and music.
+]]
+
+---@class Assets
+---@field textures AssetTextures
+local assets = {}
+
+---@class AssetTextures
+---@field block         table<string, love.Image>
+---@field ui            table<string, love.Image>
+---@field item          table<string, love.Image>
+---@field player        love.Image
+---@field splash_screen love.Image
+
+-- Top-level tables, filled in by preload() and load().
+assets.audios = { sfx = {}, music = {} }
+assets.textures = { block = {}, ui = {}, item = {} }
+
+--- Scale factor that makes a texture fit inside a `size`-pixel square.
+--- Keeps images of different resolutions visually uniform (map, inventory,
+--- cursor, ...).
+---@param texture love.Image
+---@param size number target size in pixels
+---@return number
+function assets.scale(texture, size)
+    return size / math.max(texture:getWidth(), texture:getHeight())
+end
+
+--- Loads the minimal assets needed for the loading screen.
+--- Called once before the loading scene runs.
+function assets.preload()
+    print("assets: preloading")
+    love.graphics.setDefaultFilter("nearest", "nearest")
+    assets.textures.ui.logo = love.graphics.newImage("assets/textures/ui/logo.png")
+end
+
+--- Loads all remaining game assets.
+--- Called from the loading scene before switching to the main menu.
+function assets.load()
+    local items = require("src.data.items")
+    local blocks = require("src.data.blocks")
+    print("assets: loading")
+    love.graphics.setDefaultFilter("nearest", "nearest")
+
+    -- Blocks and their matching inventory items share the same textures.
+    blocks.grass.texture, items.grass.texture = love.graphics.newImage("assets/textures/block/grass.png", {mipmaps = true}), love.graphics.newImage("assets/textures/block/grass.png", {mipmaps = true})
+    blocks.stone.texture, items.stone.texture = love.graphics.newImage("assets/textures/block/stone.png", {mipmaps = true}), love.graphics.newImage("assets/textures/block/stone.png", {mipmaps = true})
+    blocks.sand.texture, items.sand.texture = love.graphics.newImage("assets/textures/block/sand.png", {mipmaps = true}), love.graphics.newImage("assets/textures/block/sand.png", {mipmaps = true})
+    blocks.water.texture, items.water.texture = love.graphics.newImage("assets/textures/block/water.png", {mipmaps = true}), love.graphics.newImage("assets/textures/block/water.png", {mipmaps = true})
+    blocks.snow.texture, items.snow.texture = love.graphics.newImage("assets/textures/block/snow.png", {mipmaps = true}), love.graphics.newImage("assets/textures/block/snow.png", {mipmaps = true})
+    blocks.convoyor.texture, items.convoyor.texture = love.graphics.newImage("assets/textures/block/convoyor.png", {mipmaps = true}), love.graphics.newImage("assets/textures/block/convoyor.png", {mipmaps = true})
+    --assets.textures.splash_screen = love.graphics.newImage("assets/textures/splash_screen.png", {mipmaps = true})
+    --assets.textures.player = love.graphics.newImage("assets/textures/player.png", {mipmaps = true})
+    --assets.textures.bg = love.graphics.newImage("assets/textures/bg.png", {mipmaps = true})
+
+    -- Entity sprites, looked up by mob type.
+    assets.textures.god = love.graphics.newImage("assets/textures/entity/god.png", {mipmaps = true})
+    assets.textures.chicken = love.graphics.newImage("assets/textures/entity/chicken.png", {mipmaps = true})
+    assets.textures.fish = love.graphics.newImage("assets/textures/entity/fish.png", {mipmaps = true})
+    assets.textures.ball = love.graphics.newImage("assets/textures/entity/ball.png", {mipmaps = true})
+    assets.textures.snowman = love.graphics.newImage("assets/textures/entity/snowman.png", {mipmaps = true})
+    assets.textures.snowball = love.graphics.newImage("assets/textures/entity/snowball.png", {mipmaps = true})
+
+    -- UI.
+    assets.textures.inventory = love.graphics.newImage("assets/textures/ui/inventory.png", {mipmaps = true})
+
+    -- Item icons.
+    items.apple.texture = love.graphics.newImage("assets/textures/item/apple.png", {mipmaps = true})
+    items.stone.texture = love.graphics.newImage("assets/textures/block/stone.png", {mipmaps = true})
+    items.rock.texture = love.graphics.newImage("assets/textures/entity/god.png", {mipmaps = true})
+    items.mushroom.texture = love.graphics.newImage("assets/textures/item/mushroom.png", {mipmaps = true})
+    items.turnip.texture = love.graphics.newImage("assets/textures/item/turnip.png", {mipmaps = true})
+    items.slingshot.texture = love.graphics.newImage("assets/textures/item/slingshot.png", {mipmaps = true})
+    items.pumpkin.texture = love.graphics.newImage("assets/textures/item/pumpkin.png", {mipmaps = true})
+    items.snowflake.texture = love.graphics.newImage("assets/textures/item/snowflake.png", {mipmaps = true})
+    items.sword.texture = love.graphics.newImage("assets/textures/item/sword.png", {mipmaps = true})
+
+    -- UI textures and sounds.
+    assets.textures.ui.button = love.graphics.newImage("assets/textures/ui/button.png", { mipmaps = true })
+    assets.textures.ui.annoying_cat = love.graphics.newImage("assets/textures/ui/annoying_cat.jpg", { mipmaps = true })
+    assets.audios.sfx.bell = love.audio.newSource("assets/audios/sfx/bell.wav", "static")
+    assets.audios.sfx.swing = love.audio.newSource("assets/audios/sfx/swing.wav", "static")
+    assets.audios.sfx.click = love.audio.newSource("assets/audios/sfx/click.ogg", "static")
+    assets.audios.music.menu = love.audio.newSource("assets/audios/music/menu.wav", "stream")
+    assets.audios.sfx.crunch = love.audio.newSource("assets/audios/sfx/crunch.wav", "static")
+    assets.audios.sfx.hit = love.audio.newSource("assets/audios/sfx/hit.wav", "static")
+
+    -- Recursively load every image under assets/textures/ (subfolders
+    -- included) and register it both flat (assets.textures.grass) and by
+    -- folder (assets.textures.block.grass, assets.textures.ui.button, ...).
+    local loaded = 0
+
+    --- Recursively walks `path`, filling `node` with the images found.
+    local function load_textures(path, node)
+        for _, file in ipairs(love.filesystem.getDirectoryItems(path)) do
+            local full = path .. "/" .. file
+            local info = love.filesystem.getInfo(full)
+
+            if info and info.type == "directory" then
+                -- Mirror the folder structure in the texture table.
+                node[file] = node[file] or {}
+                load_textures(full, node[file])
+            elseif info and info.type == "file" then
+                local name, ext = file:match("^(.*)%.(%w+)$")
+                ext = ext and ext:lower()
+
+                if name and (ext == "png" or ext == "jpg" or ext == "jpeg") then
+                    -- Already loaded (preload / explicit load)? Reuse it.
+                    local image = node[name] or assets.textures[name]
+                        or love.graphics.newImage(full, {mipmaps = true})
+
+                    node[name] = image
+                    assets.textures[name] = assets.textures[name] or image
+                    loaded = loaded + 1
+                end
+            end
+        end
+    end
+
+    load_textures("assets/textures", assets.textures)
+    print("assets: " .. loaded .. " images found in assets/textures")
+
+    -- Safety net: an item/block without a texture must not crash the HUD.
+    for name, item in pairs(items) do
+        item.texture = item.texture or assets.textures[name] or assets.textures.god
+    end
+    for name, block in pairs(blocks) do
+        block.texture = block.texture or (items[name] and items[name].texture)
+    end
+
+    print("ended loading all assets")
+end
+
+return assets

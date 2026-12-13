@@ -27,8 +27,6 @@ Windows XP requires installing [OneCoreAPI](https://github.com/shorthorn-project
 # Contributing, testing and moding
 If you want to contribute, you can read the guide [right here](/docs/CONTRIBUTING.md).
 
-# Engine
 
-The engine submodule follows the `main` branch. Run `./update_engine.sh` to fetch and use its latest commit.
 
 
