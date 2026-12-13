@@ -86,8 +86,10 @@ function map.update(camera_x, camera_y, dt)
     end
 
     apply_block(player)
-    for _, mob in ipairs(mobs.list) do
-        apply_block(mob)
+    if not mobs.network_client then
+        for _, mob in ipairs(mobs.list) do
+            apply_block(mob)
+        end
     end
 end
 

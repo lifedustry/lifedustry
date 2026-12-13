@@ -170,6 +170,17 @@ local entities = {
                 mobs.apply_wandering(mobs.list[id], dt)
             end
         end
+    },
+    player = {
+        update = function(dt, id)
+            local mobs = require("engine.mobs")
+            local remote = mobs.list[id]
+            if not remote.target_x or not remote.target_y then return end
+
+            local blend = math.min(1, dt * 14)
+            remote.x = remote.x + (remote.target_x - remote.x) * blend
+            remote.y = remote.y + (remote.target_y - remote.y) * blend
+        end
     }
 }
 

@@ -12,6 +12,7 @@ local SceneManager = require("engine.scene_manager")
 local assets = require("engine.assets")
 local map = require("src.core.map")
 local client = require("src.net.client")
+local game_online = require("src.core.scenes.game.game_online")
 
 local play_online = {}
 
@@ -51,6 +52,7 @@ function play_online.load()
 			hover = 1.30,
 			callback = function()
 				-- game_online.load() reads these values and connects.
+				game_online.singleplayer = false
 				SceneManager.switch("game_online")
 			end
 		})

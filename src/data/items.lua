@@ -21,7 +21,7 @@ local items = {
         	local mobs = require("engine.mobs")
             local camera = require("src.core.camera")
             local screen = require("engine.screen")
-            mobs.create({x = (x + camera.x) - screen.width / 2, y = (y + camera.y) - screen.height / 2, name = "rock", type = "item"})
+            mobs.create({x = (x + camera.x) - screen.width / 2, y = (y + camera.y) - screen.height / 2, name = "rock", item = "rock", type = "item"})
         end
     },
     -- Placeable blocks: handled by itemType.block.

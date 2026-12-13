@@ -17,21 +17,39 @@ local event = require("src.core.event")
 local time = require("src.core.time")
 local client = require("src.net.client")
 local map = require("src.core.map")
+local command = require("src.core.command")
+local server = require("src.net.server")
 
 local game = {}
+game.singleplayer = false
 
 --- Edge-detection state for the `p` pause key (one toggle per press).
 local pauseDown = false
 
 --- Reads the connection fields from the menu GUI and connects to the server.
 function game.load()
-    client.host_ip = gui.get("ip", "text")
-    client.local_username = gui.get("username", "text")
-    client.connect()
-    map.seed = nil -- wait for the server to send the real seed
+    mobs.network_client = client
+    if game.singleplayer then
+        client.host_ip = "127.0.0.1"
+        client.local_username = "Host"
+        map.seed = nil
+        if server.start(game.singleplayer_seed, "127.0.0.1") then
+            client.connect()
+        else
+            client.disconnect()
+            map.seed = game.singleplayer_seed
+        end
+    else
+        server.stop()
+        client.host_ip = gui.get("ip", "text") or client.host_ip or "127.0.0.1"
+        client.local_username = gui.get("username", "text") or client.local_username or "username"
+        client.connect()
+        map.seed = nil -- wait for the server to send the real seed
+    end
     gui.reset()
     game.timeStop = false
     assets.audios.music.menu:stop()
+    command.load()
 end
 
 --- Draws the world and its overlays.
@@ -39,12 +57,14 @@ function game.draw()
     camera.draw()
     hud.draw()
     event.draw()
+    command.draw()
 end
 
 --- Per-frame update of the online game scene.
 ---@param dt number seconds since the previous frame
 function game.update(dt)
-    client.update()
+    client.update(dt)
+    server.update(0, game.timeStop and 0 or dt)
 
     -- Dev pause: `p`, toggled once per key press (`t` opens the command line).
     if _G.DEV and not gui.is_typing() then
@@ -65,6 +85,7 @@ function game.update(dt)
         camera.update(dt)
     end
     hud.update(dt)
+    command.update()
 end
 
 --- Global key handler for the scene.

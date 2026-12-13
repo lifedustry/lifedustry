@@ -10,7 +10,7 @@ local ui = require("engine.ui")
 local gui = require("engine.gui")
 local SceneManager = require("engine.scene_manager")
 local assets = require("engine.assets")
-local map = require("src.core.map")
+local game_online = require("src.core.scenes.game.game_online")
 
 local play = {}
 
@@ -38,9 +38,9 @@ function play.load()
 			height = 35,
 			hover = 1.30,
 			callback = function()
-				-- Apply the typed seed, then start the offline game.
-				map.seed = gui.get("seed", "text")
-				SceneManager.switch("game")
+				game_online.singleplayer = true
+				game_online.singleplayer_seed = tonumber(gui.get("seed", "text")) or love.math.random(0, 99999)
+				SceneManager.switch("game_online")
 			end
 		})
 end

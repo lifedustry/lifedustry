@@ -10,6 +10,9 @@ local ui = require("engine.ui")
 local gui = require("engine.gui")
 local SceneManager = require("engine.scene_manager")
 local assets = require("engine.assets")
+local game_online = require("src.core.scenes.game.game_online")
+local client = require("src.net.client")
+local server = require("src.net.server")
 
 local gameover = {}
 
@@ -25,7 +28,7 @@ function gameover.load()
 			width = 230,
 			height = 35,
 			hover = 1.30,
-			callback = function() SceneManager.switch("game") end
+			callback = function() SceneManager.switch("game_online") end
 		})
 	gui.add({type = "button",
 			text = locales.texts.quit,
@@ -36,7 +39,12 @@ function gameover.load()
 			width = 230,
 			height = 35,
 			hover = 1.30,
-			callback = function() SceneManager.switch("main") end
+			callback = function()
+				game_online.singleplayer = false
+				server.stop()
+				client.disconnect()
+				SceneManager.switch("main")
+			end
 		})
 	gameover.rotation = 0
 end
