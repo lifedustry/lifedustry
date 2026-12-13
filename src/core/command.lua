@@ -10,6 +10,7 @@
 local gui = require("engine.gui")
 local screen = require("engine.screen")
 local command = {}
+local completion_state
 
 --- Reserved for future setup work (nothing to initialise for now).
 function command.load()
@@ -84,6 +85,79 @@ function command.enter()
     gui.delete("command")
 end
 
+--- Completes command names and their first argument, cycling ambiguous matches.
+local function complete(text)
+    if completion_state and completion_state.last_text == text then
+        local state = completion_state
+        state.index = state.index % #state.matches + 1
+        local next_text = state.prefix .. state.matches[state.index]
+        state.last_text = next_text
+        gui.edit("command", "text", next_text)
+        return true
+    end
+
+    completion_state = nil
+
+    local prefix, partial = text:match("^(%s*/?)([^%s]*)$")
+    local matches = {}
+    if prefix ~= nil then
+        for name in pairs(command.list) do
+            if name:sub(1, #partial) == partial then
+                matches[#matches + 1] = name
+            end
+        end
+    else
+        prefix, partial = text:match("^(.*%s)([^%s]*)$")
+        if prefix == nil then return false end
+
+        local name, previous_args = prefix:match("^%s*/?(%S+)%s+(.*)$")
+        local argument_count = 0
+        if previous_args then
+            for _ in previous_args:gmatch("%S+") do
+                argument_count = argument_count + 1
+            end
+        end
+        if argument_count > 0 then return false end
+
+        if name == "give" then
+            local items = require("src.data.items")
+            local blocks = require("src.data.blocks")
+            local names = {}
+            for item in pairs(items) do names[item] = true end
+            for block in pairs(blocks) do names[block] = true end
+            for item in pairs(names) do
+                if item:sub(1, #partial) == partial then
+                    matches[#matches + 1] = item
+                end
+            end
+        elseif name == "summon" then
+            local entities = require("src.data.entities")
+            for entity in pairs(entities) do
+                if entity ~= "item" and entity:sub(1, #partial) == partial then
+                    matches[#matches + 1] = entity
+                end
+            end
+        end
+    end
+
+    table.sort(matches)
+    if #matches == 0 then return false end
+
+    local next_text = prefix .. matches[1]
+    if #matches == 1 then
+        next_text = next_text .. " "
+    else
+        completion_state = {
+            prefix = prefix,
+            matches = matches,
+            index = 1,
+            last_text = next_text,
+        }
+    end
+    gui.edit("command", "text", next_text)
+    return true
+end
+
 --- Draws the shared GUI (which includes the command input when open).
 function command.draw()
     gui.draw()
@@ -94,6 +168,7 @@ function command.update()
     -- gui.add overwrites an entry with the same id: without this check, the
     -- typed text would be cleared every frame while `t` is held down.
     if not gui.exists("command") and love.keyboard.isDown("t") then
+        completion_state = nil
         gui.add({
             type = "input",
             text = "",
@@ -107,6 +182,13 @@ function command.update()
             height = 35,
             hover = 1,
             callback = function() command.enter() end,
+            on_keypressed = function(key)
+                if key == "tab" then
+                    return complete(gui.get("command", "text") or "")
+                end
+                completion_state = nil
+                return false
+            end,
         })
     end
     gui.update()
