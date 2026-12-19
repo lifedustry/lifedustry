@@ -45,17 +45,30 @@ local function tile_key(ix, iy)
 	return ix .. "," .. iy
 end
 
+--- Returns the ground block/rotation and the prop/rotation for a tile.
+--- Both layers are independent: placing a ground block never erases the prop.
 local function get_tile(ix, iy)
 	local edit = server.map_edits[tile_key(ix, iy)]
-	if edit then return edit.block, edit.rotation end
-	return worldgen.block_at(server.seed, ix, iy), 0
+	local ground, ground_rotation = worldgen.block_at(server.seed, ix, iy), 0
+	local prop, prop_rotation = false, 0
+	if worldgen.prop_at then prop = worldgen.prop_at(server.seed, ix, iy) end
+	if edit then
+		if edit.block then
+			ground, ground_rotation = edit.block, edit.rotation or 0
+		end
+		if edit.prop ~= nil then
+			prop, prop_rotation = edit.prop, edit.prop_rotation or 0
+		end
+	end
+	return ground, ground_rotation, prop, prop_rotation
 end
 
 local function send_tile_batch(peer, tiles)
 	if #tiles == 0 then return end
 	local records = {}
 	for i, tile in ipairs(tiles) do
-		records[i] = table.concat({ tile.ix, tile.iy, tile.block, tile.rotation }, ",")
+		-- ix,iy,layer,block,rotation
+		records[i] = table.concat({ tile.ix, tile.iy, tile.layer, tile.block, tile.rotation }, ",")
 	end
 	peer:send(protocol.code({ action = "map_chunk", tiles = table.concat(records, "|") }))
 end
@@ -79,8 +92,11 @@ local function sync_map(peer, player, radius_x, radius_y)
 			local key = tile_key(ix, iy)
 			if not sent[key] then
 				sent[key] = true
-				local block, rotation = get_tile(ix, iy)
-				batch[#batch + 1] = { ix = ix, iy = iy, block = block, rotation = rotation }
+				local block, rotation, prop, prop_rotation = get_tile(ix, iy)
+				batch[#batch + 1] = { ix = ix, iy = iy, layer = "block", block = block, rotation = rotation }
+				if prop then
+					batch[#batch + 1] = { ix = ix, iy = iy, layer = "prop", block = prop, rotation = prop_rotation }
+				end
 				if #batch >= 96 then flush() end
 			end
 		end
@@ -101,10 +117,38 @@ local function place_block(peer, data)
 	if dx * dx + dy * dy > (32 * TILE_SIZE) ^ 2 then return end
 
 	local rotation = block.rotatable and (math.floor(tonumber(data.rotation) or 0) % 4) or 0
+	local layer = data.layer or block.layer or "block"
+	if layer ~= "prop" then layer = "block" end
 	local key = tile_key(ix, iy)
-	server.map_edits[key] = { block = block_name, rotation = rotation }
+	local edit = server.map_edits[key] or {}
+	if layer == "prop" then
+		edit.prop = block_name
+		edit.prop_rotation = rotation
+	else
+		edit.block = block_name
+		edit.rotation = rotation
+	end
+	server.map_edits[key] = edit
 	for other_peer, sent in pairs(server.sent_tiles) do sent[key] = true end
-	broadcast({ action = "map_tile", ix = ix, iy = iy, block = block_name, rotation = rotation })
+	broadcast({ action = "map_tile", ix = ix, iy = iy, layer = layer, block = block_name, rotation = rotation })
+end
+
+local function remove_prop(peer, data)
+	local player = server.player[peer]
+	local ix, iy = tonumber(data.ix), tonumber(data.iy)
+	if not player or not player.initialized or not ix or not iy then return end
+	if ix ~= math.floor(ix) or iy ~= math.floor(iy) then return end
+
+	local dx = (ix - math.floor(player.x / TILE_SIZE)) * TILE_SIZE
+	local dy = (iy - math.floor(player.y / TILE_SIZE)) * TILE_SIZE
+	if dx * dx + dy * dy > (32 * TILE_SIZE) ^ 2 then return end
+
+	local key = tile_key(ix, iy)
+	local edit = server.map_edits[key] or {}
+	edit.prop = false
+	edit.prop_rotation = 0
+	server.map_edits[key] = edit
+	broadcast({ action = "prop_remove", ix = ix, iy = iy })
 end
 
 local function broadcast_entity(entity)
@@ -354,6 +398,8 @@ function server.update(timeout, dt)
 				end
 			elseif data.action == "place_block" then
 				place_block(event.peer, data)
+			elseif data.action == "remove_prop" then
+				remove_prop(event.peer, data)
 			elseif data.action == "damage" then
 				apply_entity_damage(event.peer, data)
 			elseif player then

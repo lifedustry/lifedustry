@@ -34,6 +34,7 @@ function camera.draw()
 	map.draw(camera.x, camera.y, camera.zoom)
 	player.draw()
 	mobs.draw()
+	map.draw_overhead(camera.x, camera.y, camera.zoom)
 
 	love.graphics.setBackgroundColor(0, 0, 0, 0)
 	love.graphics.pop()

@@ -83,11 +83,21 @@ local function receive_packet(data)
 
     if data.action == "map_chunk" then
         for record in tostring(data.tiles or ""):gmatch("[^|]+") do
-            local ix, iy, block_name, rotation = record:match("^(-?%d+),(-?%d+),([^,]+),(-?%d+)$")
-            if ix and iy then map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation)) end
+            -- ix,iy,layer,block,rotation (the layer is optional for compatibility)
+            local ix, iy, layer, block_name, rotation = record:match("^(-?%d+),(-?%d+),([%w_]+),([^,]+),(-?%d+)$")
+            if ix and iy then
+                map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation), layer)
+            else
+                ix, iy, block_name, rotation = record:match("^(-?%d+),(-?%d+),([^,]+),(-?%d+)$")
+                if ix and iy then
+                    map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation))
+                end
+            end
         end
     elseif data.action == "map_tile" then
-        map.set_tile(tonumber(data.ix), tonumber(data.iy), data.block, tonumber(data.rotation))
+        map.set_tile(tonumber(data.ix), tonumber(data.iy), data.block, tonumber(data.rotation), data.layer)
+    elseif data.action == "prop_remove" then
+        map.clear_prop(tonumber(data.ix), tonumber(data.iy))
     elseif data.action == "entity_state" then
         local id = tonumber(data.entity_id)
         local x, y = tonumber(data.x), tonumber(data.y)
@@ -147,6 +157,16 @@ function client.request_place_block(ix, iy, block_name, rotation)
         iy = iy,
         block = block_name,
         rotation = rotation or 0,
+    }))
+    return true
+end
+
+function client.request_remove_prop(ix, iy)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "remove_prop",
+        ix = ix,
+        iy = iy,
     }))
     return true
 end

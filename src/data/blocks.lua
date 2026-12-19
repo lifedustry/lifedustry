@@ -5,9 +5,20 @@
       * name      — key used by the inventory and the map (same key as items)
       * texture   — love.Image, filled in at load time by engine/assets.lua
     Optional fields:
+      * layer     — "block" (ground, default) or "prop" (decor placed on top)
       * rotatable — can be rotated before placement with a / e
       * onStand   — effect applied every frame to anything standing on it
                     signature: onStand(entity, dt, rotation)
+
+    Props live in their own map layer, so a tree can sit on top of a grass
+    tile without replacing it. Props are drawn in two passes:
+      * ground props (default) — drawn with the map, below the player/mobs
+      * overhead props        — drawn after the entities, above the player
+    Drawing-only props can also set:
+      * above_player — true to draw the prop above the player and mobs
+      * anchor       — "center" (default) or "bottom" (rooted on the tile bottom)
+      * scale        — extra draw scale on top of the automatic tile fit
+      * hp           — damage needed to break the prop (requires a tool `axe`)
 ]]
 
 local assets = require("engine.assets")
@@ -15,8 +26,13 @@ local assets = require("engine.assets")
 ---@class BlockDef
 ---@field name      string
 ---@field texture   love.Image|nil  Resolved at load time by engine/assets.lua
+---@field layer     string|nil      "block" (ground) or "prop" (decoration)
 ---@field rotatable boolean|nil     Can be rotated at placement time
 ---@field onStand   fun(entity: table, dt: number, rotation: number)|nil
+---@field above_player boolean|nil  Prop drawn above the player/mobs
+---@field anchor    string|nil      "center" or "bottom" (props only)
+---@field scale     number|nil      Extra draw scale (props only)
+---@field hp        number|nil      Damage needed to break the prop
 
 ---@type table<string, BlockDef>
 local blocks = {
@@ -57,6 +73,21 @@ local blocks = {
 			entity.x = entity.x + dx * 120 * dt
 			entity.y = entity.y + dy * 120 * dt
 		end,
+	},
+	-- Prop layer: placed on top of the ground block without replacing it.
+	-- Tree canopy seen from above; drawn above the player so you walk under it.
+	tree = {
+		name = "tree",
+		layer = "prop",
+		above_player = true,
+		scale = 1.5, -- 96 px wide crown on a 64 px tile
+		hp = 30,     -- broken after 3 rock hits or 2 sword hits
+	},
+	-- Ground prop seen from above; drawn below the player like a floor detail.
+	bush = {
+		name = "bush",
+		layer = "prop",
+		scale = 0.9,
 	},
 }
 

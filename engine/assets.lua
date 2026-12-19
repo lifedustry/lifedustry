@@ -133,7 +133,8 @@ function assets.load()
         item.texture = item.texture or assets.textures[name] or assets.textures.god
     end
     for name, block in pairs(blocks) do
-        block.texture = block.texture or (items[name] and items[name].texture)
+        block.texture = block.texture or assets.textures[name]
+            or (items[name] and items[name].texture)
     end
 
     print("ended loading all assets")

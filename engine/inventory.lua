@@ -22,7 +22,9 @@ inventory.list = {
     [5] = {name = "stone", number = -1},
     [6] = {name = "grass", number = -1},
     [7] = {name = "sand", number = -1},
-    [8] = {name = "snow", number = -1}
+    [8] = {name = "snow", number = -1},
+    [9] = {name = "tree", number = -1},
+    [10] = {name = "rock", number = -1}
 }
 
 -- Index of the currently selected hotbar slot.

@@ -2,9 +2,9 @@
     command.lua — in-game text command line.
 
     Pressing `t` opens a single-line input widget (managed by engine/gui). The
-    text is parsed on Enter: "/give <item> [amount]" and "/summon <entity>".
-    Commands are registered in `command.list`, so adding a new one only means
-    adding a function to that table.
+    text is parsed on Enter: "/give <item> [amount]", "/summon <entity>" and
+    "/clear". Commands are registered in `command.list`, so adding a new one
+    only means adding a function to that table.
 ]]
 
 local gui = require("engine.gui")
@@ -46,6 +46,14 @@ function command.list.give(name, amount)
     end
 
     inventory.add(name, count)
+end
+
+--- /clear
+--- Empties the whole inventory and resets the hotbar selection.
+function command.list.clear()
+    local inventory = require("engine.inventory")
+    inventory.clear()
+    inventory.selected = 1
 end
 
 --- /summon <entity>

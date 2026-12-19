@@ -6,22 +6,56 @@
       * type         — behaviour handler in src/data/itemType.lua ("block",
                        "stat"), or "custom" to use this item's own onUse
       * isConsumable — decrements the stack by 1 on each use
+      * axe          — damage dealt per hit to props with hp (e.g. trees)
       * texture      — love.Image, filled in by engine/assets.lua
     Custom items provide `onUse(x, y)` where x/y are the mouse position.
 ]]
 
 local assets = require("engine.assets")
 
-local items = {
-    -- Drops a rock item on the ground at the mouse position.
+local items
+items = {
+    -- Throw at a tree to chop it and get sticks, or simply drop the rock.
     rock = {
         name = "rock",
+        type = "custom",
         isConsumable = true,
+        axe = 10, -- damage per hit against props with hp
         onUse = function(x, y)
-        	local mobs = require("engine.mobs")
+            local map = require("src.core.map")
             local camera = require("src.core.camera")
             local screen = require("engine.screen")
-            mobs.create({x = (x + camera.x) - screen.width / 2, y = (y + camera.y) - screen.height / 2, name = "rock", item = "rock", type = "item"})
+            local world_x = (x - screen.width / 2) / camera.zoom + camera.x
+            local world_y = (y - screen.height / 2) / camera.zoom + camera.y
+
+            local destroyed, prop_name, ix, iy =
+                map.hit_prop(world_x, world_y, items.rock.axe, "tree", 50)
+            if prop_name == "tree" then
+                assets.audios.sfx.hit:stop()
+                assets.audios.sfx.hit:play()
+                if destroyed then
+                    local mobs = require("engine.mobs")
+                    for _ = 1, love.math.random(1, 2) do
+                        mobs.create({
+                            x = ix * 64 + 32 + love.math.random(-16, 16),
+                            y = iy * 64 + 32 + love.math.random(-16, 16),
+                            item = "stick",
+                            type = "item",
+                        })
+                    end
+                end
+                return
+            end
+
+            -- No tree under the cursor: drop the rock at the mouse position.
+            local mobs = require("engine.mobs")
+            mobs.create({
+                x = world_x,
+                y = world_y,
+                name = "rock",
+                item = "rock",
+                type = "item",
+            })
         end
     },
     -- Placeable blocks: handled by itemType.block.
@@ -55,6 +89,17 @@ local items = {
         isConsumable = false,
         type = "block"
     },
+    -- Prop-layer decorations: placed on top of the ground block.
+    tree = {
+        name = "Tree",
+        isConsumable = false,
+        type = "block"
+    },
+    bush = {
+        name = "Bush",
+        isConsumable = false,
+        type = "block"
+    },
     -- Spawns a snowman at the mouse position.
     snowflake = {
         name = "Snowflake",
@@ -76,6 +121,11 @@ local items = {
         stat = "hp",
 		},
     mushroom = { name = "mushroom"},
+    -- Crafting material dropped by trees chopped with a rock.
+    stick = {
+        name = "Stick",
+        isConsumable = false,
+    },
     -- Teleports the player towards the mouse (a small dash).
     turnip = {
         name = "turnip",
@@ -91,14 +141,19 @@ local items = {
             player.y = player.y + ((screen.mouse.y - (screen.height / 2)) / camera.zoom)
         end
     },
-    -- Melee weapon: damages every entity within 100 pixels of the player.
+    -- Melee weapon: damages every entity within 100 pixels of the player and
+    -- can also chop a tree under the cursor.
     sword = {
         name = "sword",
         type = "custom",
         isConsumable = false,
+        axe = 20, -- damage per hit against props with hp
         onUse = function(x, y)
             assets.audios.sfx.swing:stop()
             assets.audios.sfx.swing:play()
+            local map = require("src.core.map")
+            local camera = require("src.core.camera")
+            local screen = require("engine.screen")
             local mobs = require("engine.mobs")
             local player = require("src.core.player")
             for id, mob in ipairs(mobs.list) do
@@ -110,6 +165,25 @@ local items = {
                     mobs.damage(id, 10)
                     assets.audios.sfx.bell:stop()
                     assets.audios.sfx.bell:play()
+                end
+            end
+
+            local world_x = (x - screen.width / 2) / camera.zoom + camera.x
+            local world_y = (y - screen.height / 2) / camera.zoom + camera.y
+            local destroyed, prop_name, ix, iy =
+                map.hit_prop(world_x, world_y, items.sword.axe, "tree", 50)
+            if prop_name == "tree" then
+                assets.audios.sfx.hit:stop()
+                assets.audios.sfx.hit:play()
+                if destroyed then
+                    for _ = 1, love.math.random(1, 2) do
+                        mobs.create({
+                            x = ix * 64 + 32 + love.math.random(-16, 16),
+                            y = iy * 64 + 32 + love.math.random(-16, 16),
+                            item = "stick",
+                            type = "item",
+                        })
+                    end
                 end
             end
         end
