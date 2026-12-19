@@ -2,7 +2,8 @@
     hotbar.lua — bottom hotbar: drawing, item selection and item usage.
 
     Owns three LÖVE callbacks installed from hotbar.update():
-      * love.keypressed  -> number keys select a slot, a/e rotate the held block
+      * love.keypressed  -> number keys select a slot, e toggles the inventory,
+                            a rotates the held block
       * love.wheelmoved  -> mouse wheel cycles through non-empty slots
       * love.mousepressed-> left click uses / consumes the selected item
 
@@ -18,7 +19,22 @@ local itemType = require("src.data.itemType")
 local gui = require("engine.gui")
 local blocks = require("src.data.blocks")
 local map = require("src.core.map")
+local keys = require("src.data.keys")
+local inventory_ui = require("src.ui.hud.inventory_ui")
 local hotbar = {}
+
+--- Draws the held item preview at the mouse cursor.
+local function draw_held_preview()
+    local item = inventory.list[inventory.selected]
+    local def = item and item.name and items[item.name]
+    if not (item and item.name and def and def.texture) then return end
+
+    local block = blocks[item.name]
+    local rot = ((block and block.rotatable) and map.place_rotation or 0) * math.pi / 2
+    local s = assets.scale(def.texture, 64)
+    love.graphics.draw(def.texture, screen.mouse.x, screen.mouse.y, rot, s, s,
+        def.texture:getWidth() / 2, def.texture:getHeight() / 2)
+end
 
 --- Draws the hotbar background, the item icons, the selection frame and the
 --- rotated preview of the held block under the mouse cursor.
@@ -27,6 +43,10 @@ function hotbar.draw()
         0, 1, 1,
         assets.textures.inventory:getWidth() / 2, assets.textures.inventory:getHeight())
 
+    if not inventory_ui.is_open then
+        draw_held_preview()
+    end
+
     local hotbar_items = math.min(#inventory.list, 10) -- only the first 10 slots
     for i = 1, hotbar_items do
         local item = inventory.list[i]
@@ -34,15 +54,6 @@ function hotbar.draw()
         if item and item.name and def and def.texture then
             local slot_size = 64
             local s = assets.scale(def.texture, slot_size) -- same visual size for all icons
-
-            if i == inventory.selected then
-                -- Preview of the held block's orientation (use the inventory
-                -- key, not the display name, to find the block definition).
-                local block = blocks[item.name]
-                local rot = ((block and block.rotatable) and map.place_rotation or 0) * math.pi / 2
-                love.graphics.draw(def.texture, screen.mouse.x, screen.mouse.y, rot, s, s,
-                    def.texture:getWidth() / 2, def.texture:getHeight() / 2)
-            end
 
             -- Icon inside its slot.
             love.graphics.draw(def.texture,
@@ -77,12 +88,22 @@ function hotbar.update(dt)
     function love.keypressed(key) -- item selection with the number keys
         if gui.is_typing() then return end
 
-        -- a / e: rotate the next placement (rotatable blocks, e.g. the conveyor).
-        if key == "a" or key == "e" then
+        -- e: toggle the full inventory panel.
+        if key == keys.inventory.toggle then
+            inventory_ui.toggle()
+            return
+        end
+        if inventory_ui.is_open then
+            if key == "escape" then inventory_ui.hide() end
+            return
+        end
+
+        -- a: rotate the next placement (rotatable blocks, e.g. the conveyor).
+        if key == "a" then
             local selected = inventory.list[inventory.selected]
             local block = selected and selected.name and blocks[selected.name]
             if block and block.rotatable then
-                map.place_rotation = (map.place_rotation + (key == "a" and -1 or 1)) % 4
+                map.place_rotation = (map.place_rotation - 1) % 4
             end
             return
         end
@@ -97,7 +118,7 @@ function hotbar.update(dt)
     end
 
     function love.wheelmoved(x, y) -- item selection with the mouse wheel
-        if gui.is_typing() then return end
+        if gui.is_typing() or inventory_ui.is_open then return end
 
         if y > 0 then
             -- Scroll up: skip empty slots onwards, wrapping around at the end.
@@ -126,6 +147,10 @@ function hotbar.update(dt)
 
     function love.mousepressed(x, y, button, istouch, presses) -- use an item on click
         if gui.is_typing() then return end -- no item usage while typing a command
+        if inventory_ui.is_open then
+            inventory_ui.mousepressed(x, y, button)
+            return
+        end
         if button == 1 then
             local usedItem = inventory.list[inventory.selected]
             -- Empty slot, or item missing from items.lua: nothing to do
@@ -161,6 +186,13 @@ function hotbar.update(dt)
                     inventory.list[inventory.selected] = {}
                 end
             end
+        end
+    end
+
+    function love.mousereleased(x, y, button)
+        if gui.is_typing() then return end
+        if inventory_ui.is_open then
+            inventory_ui.mousereleased(x, y, button)
         end
     end
 end

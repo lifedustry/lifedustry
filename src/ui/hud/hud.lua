@@ -8,6 +8,7 @@
 
 local hotbar = require("src.ui.hud.hotbar")
 local hpbar = require("src.ui.hud.hpbar")
+local inventory_ui = require("src.ui.hud.inventory_ui")
 
 local hud = {}
 
@@ -15,12 +16,14 @@ local hud = {}
 function hud.draw()
     hotbar.draw()
     hpbar.draw()
+    inventory_ui.draw()
 end
 
 --- Updates every HUD widget.
 ---@param dt number seconds since the previous frame
 function hud.update(dt)
     hotbar.update(dt)
+    inventory_ui.update(dt)
 end
 
 return hud

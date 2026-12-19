@@ -38,8 +38,8 @@ function dev.info()
     love.graphics.setColor(1, 1, 1)
 end
 
---- True when the held item is a rotatable block (a/e then rotate it instead
---- of triggering the dev shortcuts).
+--- True when the held item is a rotatable block (`a` rotates it instead of
+--- triggering the dev shortcuts).
 ---@return boolean
 local function holding_rotatable_block()
     local inventory = require("engine.inventory")
@@ -58,8 +58,8 @@ function dev.keycheck()
         -- (otherwise "convoyor" -> "r" would restart the game).
         if gui.is_typing() then return end
 
-        -- a/e rotate the held block: do not trigger the dev shortcuts then.
-        if (key == "a" or key == "e") and holding_rotatable_block() then return end
+        -- `a` rotates the held block: do not trigger the dev shortcuts then.
+        if key == "a" and holding_rotatable_block() then return end
 
         if key == keys.dev.farland then -- teleport to the far lands
             player.x = 1073741835
@@ -74,13 +74,6 @@ function dev.keycheck()
                 mob.x = player.x
                 mob.y = player.y
             end
-        end
-        if key == "w" then
-            error("yes its a error :3")
-        end
-        if key == "e" then
-            -- Re-roll the world seed.
-            map.seed = love.math.random(0, 99999)
         end
         if key == "a" then
             mobs.create({ x = (screen.mouse.x + camera.x) - screen.width / 2, y = (screen.mouse.y + camera.y) - screen.height / 2, item = "apple", type = "item" })

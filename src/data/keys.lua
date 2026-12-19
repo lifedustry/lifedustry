@@ -12,6 +12,9 @@ keys.player.left = "q"
 keys.player.down = "s"
 keys.player.right = "d"
 
+-- Open/close the full inventory panel.
+keys.inventory.toggle = "e"
+
 -- Camera zoom.
 keys.camera.zoomin = "i"
 keys.camera.zoomout = "o"
