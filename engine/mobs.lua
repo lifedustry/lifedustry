@@ -15,6 +15,7 @@ local screen = require("engine.screen")
 local inventory = require("engine.inventory")
 local entities = require("src.data.entities")
 local time = require("src.core.time")
+local healthbar = require("src.ui.healthbar")
 
 ---@class Mob
 ---@field x        number
@@ -41,6 +42,8 @@ local function create_local(args)
     for k, v in pairs(entities[args.type]) do
         stat[k] = v
     end
+    -- The prototype HP is the maximum; overrides may lower the current HP.
+    stat.maxhp = stat.maxhp or stat.hp
     -- ...then apply the caller's overrides (position, item, etc.).
     for k, v in pairs(args) do
         stat[k] = v
@@ -50,8 +53,13 @@ local function create_local(args)
     stat.y = stat.y or 0
 
     -- "run" and similar types have no texture: fall back to the player sprite.
+    -- Dropped items use their item icon, not a type-level sprite.
     local texture = assets.textures[stat.type] or assets.textures.player
-    -- Draw origin, centred by default.
+    if stat.type == "item" then
+        local item_def = stat.item and items[stat.item]
+        texture = item_def and item_def.texture or assets.textures.player
+    end
+    -- Draw origin, centred by default so sprite and collision/hitbox agree.
     stat.offset = stat.offset or {x = (texture:getWidth() / 2), y = (texture:getHeight() / 2)}
     stat.timer = stat.timer or 1
     stat.rotation = stat.rotattion or 0
@@ -94,7 +102,17 @@ function mobs.apply_network_entity(args)
         if same_entity or same_player then
             mob.target_x, mob.target_y = args.target_x, args.target_y
             mob.hp = args.hp or mob.hp
-            mob.rotation = args.rotation or mob.rotation
+            mob.maxhp = args.maxhp or mob.maxhp or mob.hp
+            -- Remote players interpolate their facing angle; server
+            -- entities snap directly to their authoritative rotation.
+            if args.target_rotation ~= nil then
+                mob.target_rotation = args.target_rotation
+            elseif args.rotation ~= nil then
+                mob.rotation = args.rotation
+            end
+            if args.held_item ~= nil then
+                mob.held_item = args.held_item
+            end
             mob.item = args.item or mob.item
             mob.username = args.username or mob.username
             mob.name = args.name or mob.name
@@ -145,14 +163,20 @@ end
 function mobs.update(dt)
     if mobs.network_client then
         for _, mob in ipairs(mobs.list) do
+            local blend = math.min(1, dt * 14)
             if mob.target_x and mob.target_y then
-                local blend = math.min(1, dt * 14)
                 mob.x = mob.x + (mob.target_x - mob.x) * blend
                 mob.y = mob.y + (mob.target_y - mob.y) * blend
             end
+            if mob.target_rotation then
+                -- Shortest-path angular interpolation.
+                local diff = (mob.target_rotation - mob.rotation + math.pi)
+                    % (2 * math.pi) - math.pi
+                mob.rotation = mob.rotation + diff * blend
+            end
             if mob.type == "item" then
                 mob.timer = mob.timer + dt
-                mob.offset.y = math.sin(mob.timer * 6) * 4
+                mob.bob = math.sin(mob.timer * 6) * 4
             end
         end
         return
@@ -177,16 +201,25 @@ end
 ---@param amount number damage dealt
 function mobs.damage(id, amount)
     local mob = mobs.list[id]
-    if mobs.network_client and mob and mob.server_entity_id then
-        mobs.network_client.request_damage(mob.server_entity_id, amount)
-        return
+    if not mob then return end
+
+    if mobs.network_client then
+        if mob.server_entity_id then
+            mobs.network_client.request_damage(mob.server_entity_id, amount)
+            return
+        end
+        -- PvP: another player's entity is server-owned as well.
+        if mob.type == "player" and mob.network_id then
+            mobs.network_client.request_player_damage(mob.network_id, amount)
+            return
+        end
     end
 
-    if mobs.list[id].hp then
-        mobs.list[id].hp = mobs.list[id].hp - amount
-        if mobs.list[id].hp < 1 then
-            if mobs.list[id].Ondead then
-                mobs.list[id].Ondead(id) -- let the entity handle its own death
+    if mob.hp then
+        mob.hp = mob.hp - amount
+        if mob.hp < 1 then
+            if mob.Ondead then
+                mob.Ondead(id) -- let the entity handle its own death
             else
                 mobs.delete(id)
             end
@@ -214,8 +247,31 @@ function mobs.draw()
         -- Day/night tint, same as the ground, and tile-sized rendering.
         love.graphics.setColor(time.timer /10000, time.timer/10000, time.timer/10000)
         local s = assets.scale(mobs.currentTexture, 64) -- same size as tiles
-        love.graphics.draw(mobs.currentTexture, mob.x, mob.y, 0, s, s, mob.offset.x, mob.offset.y)
+        local rotation = 0
+        if mob.type == "player" then
+            -- Remote players use exactly the same scale/rotation as local.
+            s = player.scale or 0.75
+            rotation = (mob.rotation or 0) - (math.pi / 2)
+        end
+        -- `bob` offsets only the sprite, never the entity position/hitbox.
+        love.graphics.draw(mobs.currentTexture, mob.x, mob.y + (mob.bob or 0),
+            rotation, s, s, mob.offset.x, mob.offset.y)
+
+        -- Remote players also hold their selected item in hand.
+        if mob.type == "player" and mob.held_item and mob.held_item ~= "-" then
+            local held = items[mob.held_item]
+            if held and held.texture then
+                local hs = assets.scale(held.texture, 32)
+                love.graphics.draw(held.texture, mob.x, mob.y,
+                    rotation, hs, hs, -20)
+            end
+        end
+
         love.graphics.setColor(1, 1, 1, 1)
+        -- Every damageable entity shows its HP above the sprite when hurt.
+        if mob.hp and mob.maxhp and mob.maxhp > 0 and mob.hp < mob.maxhp then
+            healthbar.draw(mob.x, mob.y - 44, mob.hp, mob.maxhp, 40, 5)
+        end
         if mob.name then
             ui.print_centered(tostring(mob.name), mob.x, mob.y - 20)
         end

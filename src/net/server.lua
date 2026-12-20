@@ -22,6 +22,9 @@ local server = {
 	snapshot_timer = 0,
 	map_edits = {},
 	sent_tiles = {},
+	port = nil,
+	address = nil,
+	is_lan = false,
 }
 
 local function send_player(peer, player)
@@ -31,6 +34,10 @@ local function send_player(peer, player)
 		username = player.username,
 		x = player.x,
 		y = player.y,
+		rotation = player.rotation or 0,
+		item = player.item or "-",
+		hp = player.hp,
+		maxhp = player.maxhp,
 	}))
 end
 
@@ -38,6 +45,37 @@ local function broadcast(packet, except_peer)
 	local encoded = protocol.code(packet)
 	for peer in pairs(server.player) do
 		if peer ~= except_peer then peer:send(encoded) end
+	end
+end
+
+local function normalize_username(raw)
+	local name = tostring(raw or ""):gsub("[%c]", ""):sub(1, 32)
+	if name == "" then name = "player" end
+	return name
+end
+
+--- True when another initialized player already uses `name` (case-insensitive).
+local function username_taken(name, except_peer)
+	local lower = tostring(name):lower()
+	for peer, other in pairs(server.player) do
+		if peer ~= except_peer and other.initialized
+			and tostring(other.username):lower() == lower then
+			return true
+		end
+	end
+	return false
+end
+
+--- Returns `requested` made unique by appending 2, 3, ... when needed.
+local function unique_username(requested, peer)
+	requested = normalize_username(requested)
+	if not username_taken(requested, peer) then return requested end
+	local n = 2
+	while true do
+		local suffix = tostring(n)
+		local candidate = requested:sub(1, 32 - #suffix) .. suffix
+		if not username_taken(candidate, peer) then return candidate end
+		n = n + 1
 	end
 end
 
@@ -60,15 +98,24 @@ local function get_tile(ix, iy)
 			prop, prop_rotation = edit.prop, edit.prop_rotation or 0
 		end
 	end
-	return ground, ground_rotation, prop, prop_rotation
+	local prop_hp
+	if prop then
+		local definition = block_definitions[prop]
+		prop_hp = (edit and edit.prop_hp) or (definition and definition.hp)
+	end
+	return ground, ground_rotation, prop, prop_rotation, prop_hp
 end
 
 local function send_tile_batch(peer, tiles)
 	if #tiles == 0 then return end
 	local records = {}
 	for i, tile in ipairs(tiles) do
-		-- ix,iy,layer,block,rotation
-		records[i] = table.concat({ tile.ix, tile.iy, tile.layer, tile.block, tile.rotation }, ",")
+		-- ix,iy,layer,block,rotation[,hp] (hp only for damageable props)
+		if tile.hp then
+			records[i] = table.concat({ tile.ix, tile.iy, tile.layer, tile.block, tile.rotation, tile.hp }, ",")
+		else
+			records[i] = table.concat({ tile.ix, tile.iy, tile.layer, tile.block, tile.rotation }, ",")
+		end
 	end
 	peer:send(protocol.code({ action = "map_chunk", tiles = table.concat(records, "|") }))
 end
@@ -92,10 +139,11 @@ local function sync_map(peer, player, radius_x, radius_y)
 			local key = tile_key(ix, iy)
 			if not sent[key] then
 				sent[key] = true
-				local block, rotation, prop, prop_rotation = get_tile(ix, iy)
+				local block, rotation, prop, prop_rotation, prop_hp = get_tile(ix, iy)
 				batch[#batch + 1] = { ix = ix, iy = iy, layer = "block", block = block, rotation = rotation }
 				if prop then
-					batch[#batch + 1] = { ix = ix, iy = iy, layer = "prop", block = prop, rotation = prop_rotation }
+					batch[#batch + 1] = { ix = ix, iy = iy, layer = "prop", block = prop,
+						rotation = prop_rotation, hp = prop_hp }
 				end
 				if #batch >= 96 then flush() end
 			end
@@ -124,6 +172,7 @@ local function place_block(peer, data)
 	if layer == "prop" then
 		edit.prop = block_name
 		edit.prop_rotation = rotation
+		edit.prop_hp = block.hp
 	else
 		edit.block = block_name
 		edit.rotation = rotation
@@ -147,8 +196,56 @@ local function remove_prop(peer, data)
 	local edit = server.map_edits[key] or {}
 	edit.prop = false
 	edit.prop_rotation = 0
+	edit.prop_hp = nil
 	server.map_edits[key] = edit
 	broadcast({ action = "prop_remove", ix = ix, iy = iy })
+end
+
+--- Applies authoritative axe damage to a prop (tree). The server keeps the
+--- remaining HP, broadcasts it, and spawns the loot when the prop breaks.
+local function damage_prop(peer, data)
+	local player = server.player[peer]
+	local ix, iy = tonumber(data.ix), tonumber(data.iy)
+	local amount = math.min(100, math.max(0, tonumber(data.amount) or 0))
+	if not player or not player.initialized or not ix or not iy or amount == 0 then return end
+	if ix ~= math.floor(ix) or iy ~= math.floor(iy) then return end
+
+	local dx = (ix - math.floor(player.x / TILE_SIZE)) * TILE_SIZE
+	local dy = (iy - math.floor(player.y / TILE_SIZE)) * TILE_SIZE
+	if dx * dx + dy * dy > (12 * TILE_SIZE) ^ 2 then return end
+
+	local _, _, prop, _, prop_hp = get_tile(ix, iy)
+	local definition = prop and block_definitions[prop]
+	if not definition or not definition.hp then return end
+
+	local hp = prop_hp or definition.hp
+	if hp <= 0 then return end
+	hp = hp - amount
+
+	local key = tile_key(ix, iy)
+	local edit = server.map_edits[key] or {}
+	if hp <= 0 then
+		edit.prop = false
+		edit.prop_rotation = 0
+		edit.prop_hp = nil
+		server.map_edits[key] = edit
+		for _, sent in pairs(server.sent_tiles) do sent[key] = true end
+		broadcast({ action = "prop_remove", ix = ix, iy = iy })
+
+		-- Tree loot, exactly like the offline game (1-2 sticks).
+		for _ = 1, math.random(1, 2) do
+			server.spawn_entity({
+				type = "item",
+				item = "stick",
+				x = ix * TILE_SIZE + TILE_SIZE / 2 + math.random(-16, 16),
+				y = iy * TILE_SIZE + TILE_SIZE / 2 + math.random(-16, 16),
+			})
+		end
+	else
+		edit.prop_hp = hp
+		server.map_edits[key] = edit
+		broadcast({ action = "prop_hp", ix = ix, iy = iy, hp = hp, maxhp = definition.hp })
+	end
 end
 
 local function broadcast_entity(entity)
@@ -160,6 +257,7 @@ local function broadcast_entity(entity)
 		x = entity.x,
 		y = entity.y,
 		hp = entity.hp,
+		maxhp = entity.maxhp,
 		rotation = entity.rotation,
 	})
 end
@@ -186,6 +284,7 @@ local function spawn_entity(args)
 		x = x,
 		y = y,
 		hp = definition.hp,
+		maxhp = definition.hp,
 		rotation = tonumber(args.rotation) or 0,
 		timer = 0,
 		goal_timer = 0,
@@ -232,8 +331,152 @@ local function wander(entity, dt)
 	move_towards(entity, entity.goal_x, entity.goal_y, 50, dt)
 end
 
+--- Applies server-authoritative damage to a player and tells both the victim
+--- (so it can play the hit/death flow) and every other client (so remote
+--- health bars update).
 local function damage_player(player, amount)
-	if player then player.peer:send(protocol.code({ action = "player_damage", amount = amount })) end
+	if not player or not player.hp or player.hp <= 0 then return end
+	amount = math.max(0, tonumber(amount) or 0)
+	if amount == 0 then return end
+
+	local hp = player.hp - amount
+	if hp < 0 then hp = 0 end
+	local effective = player.hp - hp
+	player.hp = hp
+
+	if player.peer then
+		player.peer:send(protocol.code({
+			action = "player_damage",
+			amount = effective,
+			hp = player.hp,
+			maxhp = player.maxhp,
+		}))
+	end
+	broadcast({
+		type = "player",
+		id = player.id,
+		username = player.username,
+		x = player.x,
+		y = player.y,
+		rotation = player.rotation or 0,
+		item = player.item or "-",
+		hp = player.hp,
+		maxhp = player.maxhp,
+	}, player.peer)
+end
+
+--- PvP: one player's weapon hits another player's entity.
+local function apply_player_damage(peer, data)
+	local attacker = server.player[peer]
+	local target_id = tonumber(data.target_id)
+	local amount = math.min(50, math.max(0, tonumber(data.amount) or 0))
+	if not attacker or not attacker.initialized or not target_id or amount == 0 then return end
+
+	local target
+	for _, player in pairs(server.player) do
+		if player.id == target_id then target = player; break end
+	end
+	if not target or target == attacker or not target.initialized then return end
+	if not target.hp or target.hp <= 0 then return end
+
+	-- Sword reach is 100 px; allow some slack for network latency.
+	local dx, dy = target.x - attacker.x, target.y - attacker.y
+	if dx * dx + dy * dy > 160 * 160 then return end
+
+	damage_player(target, amount)
+end
+
+--- Client-reported heal (e.g. eating an apple in multiplayer).
+local function heal_player(peer, data)
+	local player = server.player[peer]
+	local amount = math.min(100, math.max(0, tonumber(data.amount) or 0))
+	if not player or not player.initialized or amount == 0 then return end
+	if not player.hp or player.hp <= 0 then return end
+
+	player.hp = player.hp + amount
+	broadcast({
+		type = "player",
+		id = player.id,
+		username = player.username,
+		x = player.x,
+		y = player.y,
+		rotation = player.rotation or 0,
+		item = player.item or "-",
+		hp = player.hp,
+		maxhp = player.maxhp,
+	}, peer)
+end
+
+--- Finds an initialized player by case-insensitive username.
+local function find_player_by_username(name)
+	name = tostring(name or ""):lower()
+	if name == "" then return nil end
+	for _, player in pairs(server.player) do
+		if player.initialized and tostring(player.username):lower() == name then
+			return player
+		end
+	end
+	return nil
+end
+
+--- `/tp`: moves the requesting player to another player or to explicit
+--- coordinates. The server owns positions, so the client only receives the
+--- final point (and everybody else gets a normal player update).
+local function teleport_player(peer, data)
+	local player = server.player[peer]
+	if not player or not player.initialized then return end
+	if not player.hp or player.hp <= 0 then return end
+
+	local target
+	local target_id = tonumber(data.target_id)
+	if target_id then
+		for _, other in pairs(server.player) do
+			if other.id == target_id then target = other; break end
+		end
+	end
+	if not target and data.target_name ~= nil then
+		target = find_player_by_username(data.target_name)
+	end
+
+	local x, y
+	if target then
+		if target == player or not target.initialized or not target.hp or target.hp <= 0 then
+			peer:send(protocol.code({
+				action = "command_message",
+				message = "tp: target unavailable",
+			}))
+			return
+		end
+		-- Stand next to the target instead of exactly on top of them.
+		x, y = target.x - 64, target.y
+	else
+		x, y = tonumber(data.x), tonumber(data.y)
+		if not x or not y or x ~= x or y ~= y
+			or math.abs(x) > 1e7 or math.abs(y) > 1e7 then
+			peer:send(protocol.code({
+				action = "command_message",
+				message = "tp: unknown player or invalid coordinates",
+			}))
+			return
+		end
+	end
+
+	player.x, player.y = x, y
+	peer:send(protocol.code({ action = "teleport", x = x, y = y }))
+	broadcast({
+		type = "player",
+		id = player.id,
+		username = player.username,
+		x = x,
+		y = y,
+		rotation = player.rotation or 0,
+		item = player.item or "-",
+		hp = player.hp,
+		maxhp = player.maxhp,
+	}, peer)
+	-- Stream the destination area right away instead of waiting for the
+	-- next movement packet.
+	sync_map(peer, player, 16, 12)
 end
 
 local function apply_entity_damage(peer, data)
@@ -335,15 +578,29 @@ end
 
 --- Starts the server. Use 127.0.0.1 for local-only play; nil, "*",
 --- "0.0.0.0" or "::" listen on every interface, IPv4 and IPv6.
-function server.start(seed, address)
+--- Pass port 0 to let the OS pick a random free port (stored in `server.port`).
+---@param seed number|string
+---@param address string|nil
+---@param port number|nil defaults to 9111
+---@return boolean
+function server.start(seed, address, port)
 	server.stop()
-	local host, err = transport.listen(address, PORT)
+	port = tonumber(port) or PORT
+	local host, err = transport.listen(address, port)
 	if not host then
-		print("server: could not bind " .. tostring(address or "*") .. " port " .. PORT .. ": " .. tostring(err))
+		print("server: could not bind " .. tostring(address or "*") .. " port " .. tostring(port) .. ": " .. tostring(err))
 		return false
 	end
 
 	server.host = host
+	server.address = host.address
+	local bound_port = tonumber(host.port)
+	if not bound_port or bound_port == 0 then
+		bound_port = (port ~= 0 and port) or PORT
+	end
+	server.port = bound_port
+	server.is_lan = host.address ~= nil
+		and host.address ~= "127.0.0.1" and host.address ~= "::1"
 	server.seed = tonumber(seed) or 123
 	server.entities = {}
 	server.next_entity_id = 0
@@ -368,6 +625,10 @@ function server.update(timeout, dt)
 				username = "player",
 				x = 0,
 				y = 0,
+				rotation = 0,
+				item = nil,
+				hp = 100,
+				maxhp = 100,
 				initialized = false,
 			}
 			server.sent_tiles[event.peer] = {}
@@ -385,6 +646,7 @@ function server.update(timeout, dt)
 					x = entity.x,
 					y = entity.y,
 					hp = entity.hp,
+					maxhp = entity.maxhp,
 					rotation = entity.rotation,
 				}))
 			end
@@ -400,15 +662,25 @@ function server.update(timeout, dt)
 				place_block(event.peer, data)
 			elseif data.action == "remove_prop" then
 				remove_prop(event.peer, data)
+			elseif data.action == "damage_prop" then
+				damage_prop(event.peer, data)
 			elseif data.action == "damage" then
 				apply_entity_damage(event.peer, data)
+			elseif data.action == "damage_player" then
+				apply_player_damage(event.peer, data)
+			elseif data.action == "heal" then
+				heal_player(event.peer, data)
+			elseif data.action == "teleport" then
+				teleport_player(event.peer, data)
 			elseif player then
 				local x, y = tonumber(data.x), tonumber(data.y)
 				if x and y then
-					local username = tostring(data.username or player.username):gsub("[%c]", ""):sub(1, 32)
-					if username ~= "" then player.username = username end
-
 					if not player.initialized then
+						player.username = unique_username(data.username or player.username, event.peer)
+						event.peer:send(protocol.code({
+							type = "identity",
+							username = player.username,
+						}))
 						for peer, other in pairs(server.player) do
 							if peer ~= event.peer and other.initialized then
 								send_player(event.peer, other)
@@ -418,7 +690,41 @@ function server.update(timeout, dt)
 					end
 
 					player.x, player.y = x, y
-					broadcast({ type = "player", id = player.id, username = player.username, x = x, y = y }, event.peer)
+					local rotation = tonumber(data.rotation)
+					if rotation and rotation == rotation
+						and rotation > -1e6 and rotation < 1e6 then
+						-- Normalise to [-pi, pi] without math.atan2 (removed in
+						-- recent Lua versions, used by the standalone server).
+						rotation = rotation % (2 * math.pi)
+						if rotation > math.pi then rotation = rotation - 2 * math.pi end
+						player.rotation = rotation
+					end
+					if data.item ~= nil then
+						local item_name = tostring(data.item)
+						if item_definitions[item_name] then
+							player.item = item_name
+						else
+							player.item = nil
+						end
+					end
+					local maxhp = tonumber(data.maxhp)
+					if maxhp and maxhp > 0 then player.maxhp = maxhp end
+					-- Server owns damage: accept only decreases from move packets,
+					-- so stale reports cannot undo PvP/environment damage. Heals
+					-- use the explicit `heal` action instead.
+					local hp = tonumber(data.hp)
+					if hp and hp < player.hp then player.hp = math.max(0, hp) end
+					broadcast({
+						type = "player",
+						id = player.id,
+						username = player.username,
+						x = x,
+						y = y,
+						rotation = player.rotation or 0,
+						item = player.item or "-",
+						hp = player.hp,
+						maxhp = player.maxhp,
+					}, event.peer)
 					sync_map(event.peer, player, data.radius_x, data.radius_y)
 				end
 			end
@@ -437,6 +743,9 @@ end
 function server.stop()
 	if server.host then server.host:destroy() end
 	server.host = nil
+	server.port = nil
+	server.address = nil
+	server.is_lan = false
 	server.player = {}
 	server.entities = {}
 	server.next_player_id = 0
@@ -444,6 +753,63 @@ function server.stop()
 	server.snapshot_timer = 0
 	server.map_edits = {}
 	server.sent_tiles = {}
+end
+
+--- Reopens the running localhost server on every interface (IPv4 + IPv6) so
+--- other players on the LAN can join. World state (seed, entities, map edits)
+--- is preserved, but all connections are dropped: callers must reconnect
+--- their local client to `server.port`.
+---@return boolean ok
+---@return number|string port_or_err
+function server.open_to_lan()
+	if not server.host then return false, "server not running" end
+	if server.is_lan then return true, server.port or PORT end
+
+	local port = server.port or PORT
+	local seed = server.seed
+	local entities = server.entities
+	local next_entity_id = server.next_entity_id
+	local map_edits = server.map_edits
+	local next_player_id = server.next_player_id
+	local snapshot_timer = server.snapshot_timer
+
+	-- Close the localhost-only listener but keep the world tables intact.
+	server.host:destroy()
+	server.host = nil
+	server.player = {}
+	server.sent_tiles = {}
+
+	local host, err = transport.listen("*", port)
+	if not host then
+		-- The previous port may still be in use; any random free port works
+		-- because the command reports the final port to the players.
+		host, err = transport.listen("*", 0)
+	end
+	if not host then
+		-- Keep the local game alive with a localhost-only fallback.
+		local restore = transport.listen("127.0.0.1", port)
+			or transport.listen("127.0.0.1", 0)
+		if restore then
+			server.host = restore
+			server.port = tonumber(restore.port) or port
+			server.address = restore.address
+			server.is_lan = false
+		end
+		return false, err
+	end
+
+	server.host = host
+	server.port = tonumber(host.port) or port
+	server.address = host.address
+	server.is_lan = true
+	server.seed = seed
+	server.entities = entities
+	server.next_entity_id = next_entity_id
+	server.map_edits = map_edits
+	server.next_player_id = next_player_id
+	server.snapshot_timer = snapshot_timer
+	server.sent_tiles = {}
+	return true, server.port
 end
 
 -- Running this file directly still starts the standalone LAN server.

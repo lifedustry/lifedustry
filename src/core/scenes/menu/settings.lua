@@ -59,7 +59,7 @@ end
 
 --- Draws the background, labels and widgets.
 function settings.draw()
-	love.graphics.draw(assets.textures.bg, 0, 0, 0, screen.width/640, screen.height/480)
+	love.graphics.draw(assets.textures.bg, 0, 0, 0, screen.width/assets.textures.bg:getWidth(), screen.height/assets.textures.bg:getHeight())
 
 	ui.print_centered(locales.texts.settings, screen.pct_x(50), screen.pct_y(15))
 	ui.print_centered(locales.texts.Press_Escape_to_go_back, screen.pct_x(50), screen.pct_y(20))

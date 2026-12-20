@@ -18,6 +18,7 @@ local mobs = require("engine.mobs")
 local assets = require("engine.assets")
 local player = require("src.core.player")
 local time = require("src.core.time")
+local healthbar = require("src.ui.healthbar")
 
 local map = {}
 
@@ -93,6 +94,26 @@ function map.clear_prop(ix, iy)
     return true
 end
 
+--- Stores an authoritative prop HP value received from the server.
+---@param ix number tile x
+---@param iy number tile y
+---@param hp number|nil remaining HP (nil restores the prop's default)
+function map.set_prop_hp(ix, iy, hp)
+    local key = math.floor(ix) .. "," .. math.floor(iy)
+    local name = map.props[key]
+    local def = name and blocks[name]
+    local maxhp = def and def.hp
+    hp = tonumber(hp)
+    if not hp then
+        map.prop_hp[key] = maxhp
+        return
+    end
+    if maxhp then
+        hp = math.max(0, math.min(hp, maxhp))
+    end
+    map.prop_hp[key] = hp
+end
+
 --- Removes a prop, forwarding the request to the server when online.
 function map.remove_prop(ix, iy)
     if map.network_client and map.network_client.host then
@@ -156,6 +177,14 @@ function map.hit_prop(x, y, damage, prop_name, radius)
     local key = ix .. "," .. iy
     local hp = map.prop_hp[key] or def.hp
     if hp <= 0 then return false, name, ix, iy, 0 end
+
+    -- Online: the server owns prop HP and broadcasts `prop_hp`/`prop_remove`,
+    -- so never apply the damage locally or the two sides could diverge.
+    local net = map.network_client
+    if net and net.host and net.request_damage_prop then
+        net.request_damage_prop(ix, iy, damage)
+        return false, name, ix, iy, hp
+    end
 
     hp = hp - (tonumber(damage) or 0)
     if hp <= 0 then
@@ -276,7 +305,8 @@ local function draw_props(camera_x, camera_y, camera_zoom, overhead)
     local origin_x = math.floor(camera_x / TileSize)
     local origin_y = math.floor(camera_y / TileSize)
 
-    love.graphics.setColor(time.timer / 10000, time.timer / 10000, time.timer / 10000)
+    local tint = time.timer / 10000
+    love.graphics.setColor(tint, tint, tint)
 
     -- Iterating rows from top to bottom lets lower props overlap the ones
     -- standing behind them.
@@ -301,6 +331,16 @@ local function draw_props(camera_x, camera_y, camera_zoom, overhead)
 
                 love.graphics.draw(texture, draw_x, draw_y, rotation, s, s,
                     texture:getWidth() / 2, origin_y_px)
+
+                -- Props with HP (trees) get a bar above their sprite only
+                -- once they are damaged.
+                local hp = prop.hp and (map.prop_hp[key] or prop.hp)
+                if hp and hp < prop.hp then
+                    local sprite_top = draw_y - origin_y_px * s
+                    healthbar.draw(draw_x, sprite_top - 10, hp, prop.hp, 40, 5)
+                    -- healthbar.draw() resets the colour: restore the tint.
+                    love.graphics.setColor(tint, tint, tint)
+                end
             end
         end
     end

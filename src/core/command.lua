@@ -12,6 +12,24 @@ local screen = require("engine.screen")
 local command = {}
 local completion_state
 
+-- Short-lived on-screen status message (e.g. Open to LAN result).
+local message_text, message_until = nil, 0
+local MESSAGE_DURATION = 8
+
+local function now()
+    if love.timer and love.timer.getTime then return love.timer.getTime() end
+    return 0
+end
+
+--- Shows a short on-screen message and logs it to the console.
+---@param text string
+function command.notify(text)
+    text = tostring(text or "")
+    message_text = text
+    message_until = now() + MESSAGE_DURATION
+    print(text)
+end
+
 --- Reserved for future setup work (nothing to initialise for now).
 function command.load()
 end
@@ -73,6 +91,84 @@ function command.list.summon(name)
     mobs.create({ x = player.x + 64, y = player.y, type = name })
 end
 
+--- /tp <player> | /tp <x> <y>
+--- Teleports next to another player, or to explicit world coordinates.
+---@param target string player name, or X coordinate in the coordinate form
+---@param y number|nil Y coordinate (coordinate form only)
+---@param rest string|nil full argument text (player names may contain spaces)
+function command.list.tp(target, y, rest)
+    local player = require("src.core.player")
+    local client = require("src.net.client")
+
+    local x, yy = tonumber(target), tonumber(y)
+    if x and yy then
+        if client.connected and client.request_teleport_to then
+            client.request_teleport_to(x, yy)
+        else
+            -- No server (singleplayer fallback): move the local player.
+            player.x, player.y = x, yy
+            local camera = require("src.core.camera")
+            camera.x, camera.y = x, yy
+        end
+        return
+    end
+
+    local name = tostring(rest or target or ""):match("^%s*(.-)%s*$")
+    if name == "" then
+        command.notify("usage: /tp <player> | /tp <x> <y>")
+        return
+    end
+    if not (client.connected and client.request_teleport_to_player) then
+        command.notify("tp: not connected")
+        return
+    end
+
+    -- Resolve the name locally when possible so the server gets a stable id.
+    local target_id
+    for id, remote in pairs(client.remote_players or {}) do
+        local username = tostring(remote.username or remote.name or "")
+        if username:lower() == name:lower() then
+            target_id = tonumber(id)
+            break
+        end
+    end
+    client.request_teleport_to_player(target_id, name)
+end
+
+--- /opentolan (alias /openlan)
+--- Reopens the local integrated server on every network interface so other
+--- players on the LAN can join, and reconnects the local client to it.
+function command.list.opentolan()
+    local server = require("src.net.server")
+    local client = require("src.net.client")
+
+    if not server.host then
+        command.notify("Open to LAN: only available when hosting a local world")
+        return
+    end
+    if server.is_lan then
+        command.notify(string.format("Already open to LAN on port %d", server.port or 0))
+        return
+    end
+
+    local ok, result = server.open_to_lan()
+    -- The old listener is always closed (even on failure a localhost fallback
+    -- may have been rebound), so reconnect the local client to the server.
+    if server.host and client and client.connect then
+        client.PORT = server.port or result
+        client.host_ip = "127.0.0.1"
+        client.connect()
+    end
+    if not ok then
+        command.notify("Open to LAN failed: " .. tostring(result))
+        return
+    end
+    command.notify(string.format(
+        "Open to LAN on port %d - other players join with <your-ip>:%d",
+        result, result))
+end
+command.list.openlan = command.list.opentolan
+
 --- Called when Enter is pressed in the command input: parses and runs the text.
 function command.enter()
     local text = gui.get("command", "text") or ""
@@ -84,7 +180,7 @@ function command.enter()
     if run then
         -- Split the remaining text into the first argument and an amount.
         local arg, amount = rest:match("^(%S*)%s*(%S*)")
-        run(arg, tonumber(amount))
+        run(arg, tonumber(amount), rest)
     elseif text ~= "" then
         print(text) -- not a command: just echo the typed text
     end
@@ -105,6 +201,39 @@ local function complete(text)
     end
 
     completion_state = nil
+
+    -- `/tp <player>` completes the names of connected players. The whole
+    -- argument is matched so usernames containing spaces work too; the
+    -- server resolves the actual position when the command runs.
+    local tp_prefix, tp_partial = text:match("^(%s*/?tp%s+)(.*)$")
+    if tp_prefix then
+        local client = require("src.net.client")
+        local partial_lower = tp_partial:lower()
+        local tp_matches = {}
+        for _, remote in pairs(client.remote_players or {}) do
+            local username = tostring(remote.username or remote.name or "")
+            if username ~= ""
+                and username:lower():sub(1, #partial_lower) == partial_lower then
+                tp_matches[#tp_matches + 1] = username
+            end
+        end
+        table.sort(tp_matches)
+        if #tp_matches == 0 then return false end
+
+        local next_text = tp_prefix .. tp_matches[1]
+        if #tp_matches == 1 then
+            next_text = next_text .. " "
+        else
+            completion_state = {
+                prefix = tp_prefix,
+                matches = tp_matches,
+                index = 1,
+                last_text = next_text,
+            }
+        end
+        gui.edit("command", "text", next_text)
+        return true
+    end
 
     local prefix, partial = text:match("^(%s*/?)([^%s]*)$")
     local matches = {}
@@ -166,9 +295,14 @@ local function complete(text)
     return true
 end
 
---- Draws the shared GUI (which includes the command input when open).
+--- Draws the shared GUI (which includes the command input when open) and any
+--- recent status message.
 function command.draw()
     gui.draw()
+    if message_text and now() < message_until then
+        love.graphics.setColor(1, 1, 1)
+        require("engine.ui").print_percent(message_text, 50, 12)
+    end
 end
 
 --- Keeps the GUI updated and opens the command input on `t`.

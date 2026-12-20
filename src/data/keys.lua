@@ -4,7 +4,7 @@
     NOTE: this is intentionally a global, because several modules read it
     without requiring it. The layout is AZERTY-friendly (z/q/s/d).
 ]]
-keys = {camera = {}, player = {}, dev = {}, inventory = {}}
+keys = {camera = {}, player = {}, dev = {}, inventory = {}, crafting = {}}
 
 -- Player movement.
 keys.player.up = "z"
@@ -14,6 +14,9 @@ keys.player.right = "d"
 
 -- Open/close the full inventory panel.
 keys.inventory.toggle = "e"
+
+-- Open/close the 2D crafting table.
+keys.crafting.toggle = "c"
 
 -- Camera zoom.
 keys.camera.zoomin = "i"

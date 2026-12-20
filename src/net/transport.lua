@@ -356,12 +356,19 @@ local function try_listen(family, addr, port)
 		sock:close()
 		return nil, err
 	end
+	-- Port 0 asks the OS for a free random port; read back the real one.
+	local bound_port = port
+	if port == 0 then
+		local got, _, actual = pcall(sock.getsockname, sock)
+		if got then bound_port = tonumber(actual) or port end
+	end
 	sock:settimeout(0)
-	return sock
+	return sock, bound_port
 end
 
 --- Opens a listening host. nil/"*"/"0.0.0.0"/"::" listen on every interface
---- (IPv6 + IPv4 when the system allows it).
+--- (IPv6 + IPv4 when the system allows it). Port 0 picks a random free port;
+--- the actual port is stored in `host.port`.
 function transport.listen(address, port)
 	local host_name, listen_port = transport.parse_address(address or "*", port)
 	local candidates
@@ -375,15 +382,15 @@ function transport.listen(address, port)
 
 	local last_err
 	for _, entry in ipairs(candidates) do
-		local sock, err = try_listen(entry.family, entry.addr, listen_port)
+		local sock, actual_port = try_listen(entry.family, entry.addr, listen_port)
 		if sock then
 			local host = new_host()
 			host.listener = sock
 			host.address = entry.addr
-			host.port = listen_port
+			host.port = actual_port or listen_port
 			return host
 		end
-		last_err = err
+		last_err = actual_port
 	end
 	return nil, last_err
 end

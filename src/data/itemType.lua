@@ -25,6 +25,14 @@ local itemType = {
             assets.audios.sfx.bell:play()
 
             player[stat] = player[stat] + amount
+
+            -- Keep the multiplayer server's authoritative HP in sync.
+            if stat == "hp" then
+                local client = package.loaded["src.net.client"]
+                if client and client.request_heal then
+                    client.request_heal(amount)
+                end
+            end
         end,
     },
 

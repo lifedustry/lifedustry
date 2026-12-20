@@ -24,6 +24,9 @@ player.speed = 500
 player.x = 0
 player.y = 0
 
+-- Sprite scale, shared with the way remote players are drawn.
+player.scale = 0.75
+
 -- Health points. maxhp is used by the HUD bar.
 player.hp = 100
 player.maxhp = 100
@@ -39,17 +42,17 @@ function player.draw()
     -- Apply the same day/night tint as the ground.
     love.graphics.setColor(time.timer / 10000, time.timer / 10000, time.timer / 10000)
     love.graphics.draw(assets.textures.player, player.x, player.y,
-        player.rotation - (math.pi / 2), 0.75, 0.75,
+        player.rotation - (math.pi / 2), player.scale, player.scale,
         assets.textures.player:getWidth() / 2, assets.textures.player:getHeight() / 2)
 
     -- Dev mode: outline the player's (scaled) bounding box in red.
     if _G.DEV then
         love.graphics.setColor(1, 0, 0)
         love.graphics.rectangle("line",
-            player.x - (assets.textures.player:getWidth() * 0.75) / 2,
-            player.y - (assets.textures.player:getHeight() * 0.75) / 2,
-            assets.textures.player:getWidth() * 0.75,
-            assets.textures.player:getHeight() * 0.75)
+            player.x - (assets.textures.player:getWidth() * player.scale) / 2,
+            player.y - (assets.textures.player:getHeight() * player.scale) / 2,
+            assets.textures.player:getWidth() * player.scale,
+            assets.textures.player:getHeight() * player.scale)
         love.graphics.setColor(1, 1, 1)
     end
 

@@ -9,6 +9,7 @@
 local hotbar = require("src.ui.hud.hotbar")
 local hpbar = require("src.ui.hud.hpbar")
 local inventory_ui = require("src.ui.hud.inventory_ui")
+local crafting_ui = require("src.ui.hud.crafting_ui")
 
 local hud = {}
 
@@ -17,6 +18,7 @@ function hud.draw()
     hotbar.draw()
     hpbar.draw()
     inventory_ui.draw()
+    crafting_ui.draw()
 end
 
 --- Updates every HUD widget.
@@ -24,6 +26,7 @@ end
 function hud.update(dt)
     hotbar.update(dt)
     inventory_ui.update(dt)
+    crafting_ui.update(dt)
 end
 
 return hud

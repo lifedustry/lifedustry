@@ -60,7 +60,7 @@ end
 
 --- Draws the background, the title and the widgets.
 function play_online.draw()
-	love.graphics.draw(assets.textures.bg, 0, 0, 0, screen.width/640, screen.height/480)
+	love.graphics.draw(assets.textures.bg, 0, 0, 0, screen.width/assets.textures.bg:getWidth(), screen.height/assets.textures.bg:getHeight())
 	ui.print_centered("Lifedustry", screen.pct_x(50), screen.pct_y(15))
 	gui.draw()
 end

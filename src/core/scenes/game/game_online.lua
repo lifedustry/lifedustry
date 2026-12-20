@@ -35,7 +35,9 @@ function game.load()
         client.host_ip = "127.0.0.1"
         client.local_username = "Host"
         map.seed = nil
-        if server.start(game.singleplayer_seed, "127.0.0.1") then
+        -- Port 0: the OS picks a random free port for local play.
+        if server.start(game.singleplayer_seed, "127.0.0.1", 0) then
+            client.PORT = server.port
             client.connect()
         else
             client.disconnect()
@@ -43,6 +45,9 @@ function game.load()
         end
     else
         server.stop()
+        -- Reset to the default port; an explicit "ip:port" in the field is
+        -- still parsed by the transport and overrides this default.
+        client.PORT = client.DEFAULT_PORT or client.PORT
         client.host_ip = gui.get("ip", "text") or client.host_ip or "127.0.0.1"
         client.local_username = gui.get("username", "text") or client.local_username or "username"
         client.connect()

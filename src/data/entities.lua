@@ -122,7 +122,6 @@ local entities = {
     -- Item lying on the ground: bobs up and down, then is picked up.
     item = {
         speed = 10,
-        offset = {x=0, y=0},
         update = function (dt, id)
             local mobs = require("engine.mobs")
             local player = require("src.core.player")
@@ -132,8 +131,8 @@ local entities = {
             local dy = mobs.list[id].y - player.y
             mobs.list[id].distance = math.sqrt(dx * dx + dy * dy)
 
-            -- Vertical bobbing animation.
-            mobs.list[id].offset.y = math.sin(mobs.list[id].timer * 0.1) * 20
+            -- Vertical bobbing animation (visual only: never moves the hitbox).
+            mobs.list[id].bob = math.sin(mobs.list[id].timer * 0.1) * 20
 
             -- Close enough: add to the inventory and despawn.
             if mobs.list[id].distance < 50 then

@@ -11,10 +11,12 @@ local client = {}
 local transport = require("src.net.transport")
 local map = require("src.core.map")
 local player = require("src.core.player")
+local inventory = require("engine.inventory")
 local protocol = require("engine.protocol")
 
 local SEND_INTERVAL = 1 / 20
 client.PORT = 9111
+client.DEFAULT_PORT = client.PORT
 client.remote_players = {}
 client.remote_entities = {}
 
@@ -56,6 +58,9 @@ local function receive_packet(data)
     if data.type == "welcome" then
         client.player_id = tonumber(data.id)
         map.reset(data.seed)
+    elseif data.type == "identity" then
+        -- The server may have made our username unique.
+        if data.username then client.local_username = tostring(data.username) end
     elseif data.type == "player" then
         local id = tonumber(data.id)
         local x, y = tonumber(data.x), tonumber(data.y)
@@ -63,6 +68,7 @@ local function receive_packet(data)
 
         local remote = client.remote_players[id]
         local username = tostring(data.username or (remote and remote.username) or "player")
+        local rotation = tonumber(data.rotation) or 0
         remote = require("engine.mobs").apply_network_entity({
             type = "player",
             network_id = id,
@@ -72,6 +78,11 @@ local function receive_packet(data)
             y = y,
             target_x = x,
             target_y = y,
+            hp = tonumber(data.hp),
+            maxhp = tonumber(data.maxhp),
+            rotation = rotation,
+            target_rotation = rotation,
+            held_item = data.item,
         })
         client.remote_players[id] = remote
     elseif data.type == "leave" then
@@ -83,19 +94,28 @@ local function receive_packet(data)
 
     if data.action == "map_chunk" then
         for record in tostring(data.tiles or ""):gmatch("[^|]+") do
-            -- ix,iy,layer,block,rotation (the layer is optional for compatibility)
-            local ix, iy, layer, block_name, rotation = record:match("^(-?%d+),(-?%d+),([%w_]+),([^,]+),(-?%d+)$")
+            -- ix,iy,layer,block,rotation[,hp] (the layer is optional for compatibility)
+            local ix, iy, layer, block_name, rotation, hp =
+                record:match("^(-?%d+),(-?%d+),([%w_]+),([^,]+),(-?%d+),(-?%d+)$")
             if ix and iy then
                 map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation), layer)
+                if hp then map.set_prop_hp(tonumber(ix), tonumber(iy), tonumber(hp)) end
             else
-                ix, iy, block_name, rotation = record:match("^(-?%d+),(-?%d+),([^,]+),(-?%d+)$")
+                ix, iy, layer, block_name, rotation = record:match("^(-?%d+),(-?%d+),([%w_]+),([^,]+),(-?%d+)$")
                 if ix and iy then
-                    map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation))
+                    map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation), layer)
+                else
+                    ix, iy, block_name, rotation = record:match("^(-?%d+),(-?%d+),([^,]+),(-?%d+)$")
+                    if ix and iy then
+                        map.set_tile(tonumber(ix), tonumber(iy), block_name, tonumber(rotation))
+                    end
                 end
             end
         end
     elseif data.action == "map_tile" then
         map.set_tile(tonumber(data.ix), tonumber(data.iy), data.block, tonumber(data.rotation), data.layer)
+    elseif data.action == "prop_hp" then
+        map.set_prop_hp(tonumber(data.ix), tonumber(data.iy), tonumber(data.hp))
     elseif data.action == "prop_remove" then
         map.clear_prop(tonumber(data.ix), tonumber(data.iy))
     elseif data.action == "entity_state" then
@@ -113,6 +133,7 @@ local function receive_packet(data)
             target_x = x,
             target_y = y,
             hp = tonumber(data.hp),
+            maxhp = tonumber(data.maxhp),
             rotation = tonumber(data.rotation),
         })
         client.remote_entities[id] = entity
@@ -122,7 +143,31 @@ local function receive_packet(data)
     elseif data.action == "pickup" then
         require("engine.inventory").add(data.item, 1)
     elseif data.action == "player_damage" then
-        require("src.core.player").hit(tonumber(data.amount) or 0)
+        local p = require("src.core.player")
+        local amount = tonumber(data.amount) or 0
+        local server_hp = tonumber(data.hp)
+        if amount > 0 then
+            local before = p.hp
+            p.hit(amount)
+            -- Keep the server's authoritative HP unless the hit was lethal
+            -- (player.hit resets to 100 and switches to the gameover scene).
+            if server_hp and server_hp > 0 and before - amount >= 1 then
+                p.hp = server_hp
+            end
+        end
+    elseif data.action == "teleport" then
+        local x, y = tonumber(data.x), tonumber(data.y)
+        if x and y then
+            local p = require("src.core.player")
+            p.x, p.y = x, y
+            -- Snap the camera too, otherwise it would glide across the map.
+            local camera = require("src.core.camera")
+            camera.x, camera.y = x, y
+            -- Report the new position on the very next update.
+            client.send_timer = SEND_INTERVAL
+        end
+    elseif data.action == "command_message" then
+        print(tostring(data.message or ""))
     end
 end
 
@@ -149,6 +194,50 @@ function client.request_damage(entity_id, amount)
     return true
 end
 
+--- PvP: asks the server to damage another player entity (target player id).
+function client.request_player_damage(target_id, amount)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "damage_player",
+        target_id = target_id,
+        amount = amount,
+    }))
+    return true
+end
+
+--- Reports a heal (e.g. eating an apple) so the server stays authoritative.
+function client.request_heal(amount)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "heal",
+        amount = amount,
+    }))
+    return true
+end
+
+--- `/tp <player>`: asks the server to move us next to another player.
+--- `target_id` is optional; the server can also resolve `target_name`.
+function client.request_teleport_to_player(target_id, target_name)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "teleport",
+        target_id = target_id,
+        target_name = target_name,
+    }))
+    return true
+end
+
+--- `/tp <x> <y>`: asks the server to move us to explicit world coordinates.
+function client.request_teleport_to(x, y)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "teleport",
+        x = x,
+        y = y,
+    }))
+    return true
+end
+
 function client.request_place_block(ix, iy, block_name, rotation)
     if not client.connected or not client.server then return false end
     client.server:send(protocol.code({
@@ -167,6 +256,19 @@ function client.request_remove_prop(ix, iy)
         action = "remove_prop",
         ix = ix,
         iy = iy,
+    }))
+    return true
+end
+
+--- Asks the server to apply axe damage to a prop (tree). The server owns the
+--- remaining HP and answers with `prop_hp` or `prop_remove`.
+function client.request_damage_prop(ix, iy, amount)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "damage_prop",
+        ix = ix,
+        iy = iy,
+        amount = amount,
     }))
     return true
 end
@@ -240,11 +342,16 @@ function client.update(dt)
             local screen = require("engine.screen")
             local camera = require("src.core.camera")
             local zoom = math.max(camera.zoom or 1, 0.1)
+            local selected = inventory.list[inventory.selected]
             client.server:send(protocol.code({
                 type = "move",
                 username = client.local_username,
                 x = player.x,
                 y = player.y,
+                rotation = player.rotation or 0,
+                item = selected and selected.name or "-",
+                hp = player.hp,
+                maxhp = player.maxhp,
                 radius_x = math.ceil(screen.width / zoom / 128) + 2,
                 radius_y = math.ceil(screen.height / zoom / 128) + 2,
             }))

@@ -35,6 +35,9 @@ function dev.info()
     love.graphics.print("Entity Count: " .. tostring(#mobs.list), 10, 110)
     love.graphics.print("HP: " .. player.hp, 10, 130)
     love.graphics.print("seed: " .. (map.seed or "no seed"), 10, 150)
+    love.graphics.print(string.format("X: %.1f", player.x), 10, 170)
+    love.graphics.print(string.format("Y: %.1f", player.y), 10, 190)
+    love.graphics.print(string.format("R: %.3f", player.rotation or 0), 10, 210)
     love.graphics.setColor(1, 1, 1)
 end
 

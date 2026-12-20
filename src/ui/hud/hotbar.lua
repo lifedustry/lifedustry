@@ -3,7 +3,7 @@
 
     Owns three LÖVE callbacks installed from hotbar.update():
       * love.keypressed  -> number keys select a slot, e toggles the inventory,
-                            a rotates the held block
+                            c toggles crafting, a rotates the held block
       * love.wheelmoved  -> mouse wheel cycles through non-empty slots
       * love.mousepressed-> left click uses / consumes the selected item
 
@@ -21,6 +21,7 @@ local blocks = require("src.data.blocks")
 local map = require("src.core.map")
 local keys = require("src.data.keys")
 local inventory_ui = require("src.ui.hud.inventory_ui")
+local crafting_ui = require("src.ui.hud.crafting_ui")
 local hotbar = {}
 
 --- Draws the held item preview at the mouse cursor.
@@ -43,7 +44,7 @@ function hotbar.draw()
         0, 1, 1,
         assets.textures.inventory:getWidth() / 2, assets.textures.inventory:getHeight())
 
-    if not inventory_ui.is_open then
+    if not inventory_ui.is_open and not crafting_ui.is_open then
         draw_held_preview()
     end
 
@@ -91,6 +92,17 @@ function hotbar.update(dt)
         -- e: toggle the full inventory panel.
         if key == keys.inventory.toggle then
             inventory_ui.toggle()
+            if inventory_ui.is_open then crafting_ui.hide() end
+            return
+        end
+        -- c: toggle the 2D crafting table.
+        if key == keys.crafting.toggle then
+            crafting_ui.toggle()
+            if crafting_ui.is_open then inventory_ui.hide() end
+            return
+        end
+        if crafting_ui.is_open then
+            if key == "escape" then crafting_ui.hide() end
             return
         end
         if inventory_ui.is_open then
@@ -118,7 +130,7 @@ function hotbar.update(dt)
     end
 
     function love.wheelmoved(x, y) -- item selection with the mouse wheel
-        if gui.is_typing() or inventory_ui.is_open then return end
+        if gui.is_typing() or inventory_ui.is_open or crafting_ui.is_open then return end
 
         if y > 0 then
             -- Scroll up: skip empty slots onwards, wrapping around at the end.
@@ -149,6 +161,10 @@ function hotbar.update(dt)
         if gui.is_typing() then return end -- no item usage while typing a command
         if inventory_ui.is_open then
             inventory_ui.mousepressed(x, y, button)
+            return
+        end
+        if crafting_ui.is_open then
+            crafting_ui.mousepressed(x, y, button)
             return
         end
         if button == 1 then
@@ -193,6 +209,8 @@ function hotbar.update(dt)
         if gui.is_typing() then return end
         if inventory_ui.is_open then
             inventory_ui.mousereleased(x, y, button)
+        elseif crafting_ui.is_open then
+            crafting_ui.mousereleased(x, y, button)
         end
     end
 end

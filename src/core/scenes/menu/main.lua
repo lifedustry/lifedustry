@@ -58,8 +58,8 @@ end
 
 --- Draws the background, the logo, a fun fact and the buttons.
 function main.draw()
-	-- Stretch the 640x480 background to the window size.
-	love.graphics.draw(assets.textures.bg, 0, 0, 0, screen.width/640, screen.height/480)
+	-- Stretch the background to the window size.
+	love.graphics.draw(assets.textures.bg, 0, 0, 0, screen.width/assets.textures.bg:getWidth(), screen.height/assets.textures.bg:getHeight())
 
 	local logo = assets.textures.ui.logo
 	love.graphics.draw(logo, screen.pct_x(50), screen.pct_y(15), 0, 0.1, 0.1, logo:getWidth() / 2, logo:getHeight() / 2)
