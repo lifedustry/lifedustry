@@ -14,6 +14,7 @@ local inventory = require("engine.inventory")
 local items = require("src.data.items")
 local time = require("src.core.time")
 local gui = require("engine.gui")
+local collision = require("src.core.collision")
 
 local player = {}
 
@@ -37,12 +38,30 @@ player.rotation = 0
 ---@type { x: number, y: number }
 player.velocity = { x = 0, y = 0 }
 
+--- Elevation in levels (0 = ground, 1 = on top of a wooden block), derived
+--- from the constructions under the player by src/core/collision.lua.
+player.z = 0
+
+--- Smoothed elevation used for drawing (bigger sprite + shadow when high).
+player.draw_z = 0
+
 --- Draws the player sprite, its dev hitbox, and the currently held item.
 function player.draw()
     -- Apply the same day/night tint as the ground.
-    love.graphics.setColor(time.timer / 10000, time.timer / 10000, time.timer / 10000)
+    local tint = time.timer / 10000
+    local z = player.draw_z or 0
+    local scale = player.scale * (1 + 0.12 * z)
+
+    -- Standing on a construction: a soft shadow below, a slightly bigger
+    -- sprite (closer to the top-down camera).
+    if z > 0.02 then
+        love.graphics.setColor(0, 0, 0, 0.25 * math.min(1, z))
+        love.graphics.ellipse("fill", player.x + 6 * z, player.y + 8 * z, 20, 16)
+    end
+
+    love.graphics.setColor(tint, tint, tint)
     love.graphics.draw(assets.textures.player, player.x, player.y,
-        player.rotation - (math.pi / 2), player.scale, player.scale,
+        player.rotation - (math.pi / 2), scale, scale,
         assets.textures.player:getWidth() / 2, assets.textures.player:getHeight() / 2)
 
     -- Dev mode: outline the player's (scaled) bounding box in red.
@@ -53,6 +72,10 @@ function player.draw()
             player.y - (assets.textures.player:getHeight() * player.scale) / 2,
             assets.textures.player:getWidth() * player.scale,
             assets.textures.player:getHeight() * player.scale)
+        -- Collision box used against constructions.
+        love.graphics.setColor(1, 0.8, 0)
+        local half = collision.PLAYER_HALF
+        love.graphics.rectangle("line", player.x - half, player.y - half, half * 2, half * 2)
         love.graphics.setColor(1, 1, 1)
     end
 
@@ -98,11 +121,17 @@ function player.update(dt)
         player.velocity.y = (vy / length) * dt * player.speed
     end
 
-    -- Integrate position, then reset the velocity for the next frame.
-    player.x = player.x + player.velocity.x
-    player.y = player.y + player.velocity.y
+    -- Integrate position against constructions (walls block, ramps climb),
+    -- then reset the velocity for the next frame.
+    local map = require("src.core.map")
+    player.x, player.y, player.z = collision.move(map.construction_at,
+        player.x, player.y, player.velocity.x, player.velocity.y,
+        collision.PLAYER_HALF)
     player.velocity.x = 0
     player.velocity.y = 0
+
+    -- Ease the drawn elevation (dropping off a block is not instant).
+    player.draw_z = player.draw_z + (player.z - player.draw_z) * math.min(1, dt * 14)
 end
 
 --- Applies damage to the player and triggers the game-over scene at 0 HP.

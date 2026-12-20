@@ -36,6 +36,24 @@ local itemType = {
         end,
     },
 
+    --- Seed item: plants its crop on the targeted grass tile.
+    -- Returns true when planting was accepted so the hotbar consumes one seed.
+    seed = {
+        onUse = function(item)
+            local map = require("src.core.map")
+            local camera = require("src.core.camera")
+            local screen = require("engine.screen")
+            local def = items[item]
+            if not def or not def.crop then return false end
+
+            local world_x = (screen.mouse.x - screen.width / 2) / camera.zoom + camera.x
+            local world_y = (screen.mouse.y - screen.height / 2) / camera.zoom + camera.y
+            local ix = math.floor(world_x / 64)
+            local iy = math.floor(world_y / 64)
+            return map.plant_crop(ix, iy, def.crop)
+        end,
+    },
+
     --- Block item: writes the block texture (and its rotation) into the map.
     block = {
         onUse = function(item)
@@ -50,7 +68,9 @@ local itemType = {
             local x_place = math.floor(world_x / 64)
             local y_place = math.floor(world_y / 64)
 
-            map.place_block(x_place, y_place, item, map.place_rotation)
+            -- A refused placement (e.g. a construction on an occupied tile)
+            -- returns false so the hotbar does not consume the item.
+            return map.place_block(x_place, y_place, item, map.place_rotation) ~= false
         end,
     },
 }

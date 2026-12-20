@@ -10,10 +10,11 @@
       * noises  — { temperature = {min, max}, height = {min, max} }
       * floor   — ground block key from src/data/blocks.lua
       * mob     — mob type associated with the biome (optional)
-      * props   — optional list of prop generation rules. Each rule:
+      * props   — optional list of prop generation rules evaluated with 2D
+        Perlin gradient noise. Each rule:
             block   = prop key from src/data/blocks.lua
-            cluster = { scale, min?, max? }  large-scale patch noise
-            scatter = { scale, min?, max? }  per-tile placement noise
+            cluster = { scale, min?, max? }  large-scale patch Perlin noise
+            scatter = { scale, min?, max? }  per-tile placement Perlin noise
         The prop is placed when both noises fall inside their ranges, so
         props naturally form sparse patches inside matching biomes.
 
@@ -23,8 +24,13 @@
 local biomes = {}
 
 biomes.config = {
-    height_scale = 16,
-    temperature_scale = 32,
+    -- Noise scales widened x30 so each biome spans ~30x more tiles.
+    height_scale = 480,
+    temperature_scale = 960,
+    -- Prop Perlin noise features are enlarged x5 so patches span more tiles.
+    prop_noise_scale = 5,
+    -- Raise every prop threshold so larger empty gaps remain between patches.
+    prop_empty_bias = 0.10,
 }
 
 -- Default biome: grassy meadows with trees, rocks and small pebbles.
@@ -140,5 +146,44 @@ biomes[5] = {
         },
     },
 }
+
+-- Append naturally generated collectible families (src/data/collectibles.lua)
+-- after the base rules so existing trees/rocks/pebbles keep their exact tiles.
+-- Each family rule picks one of its five variants deterministically per tile.
+local collectibles = require("src.data.collectibles")
+local biome_by_id = {}
+for _, biome in ipairs(biomes) do
+    if biome.id then biome_by_id[biome.id] = biome end
+end
+
+local family_counts = {}
+for _, family in ipairs(collectibles.families) do
+    local biome = biome_by_id[family.biome]
+    if biome then
+        biome.props = biome.props or {}
+        local count = (family_counts[family.biome] or 0) + 1
+        family_counts[family.biome] = count
+
+        local variants = {}
+        for entry_index, entry in ipairs(collectibles.list) do
+            if entry.family == family.id then
+                variants[#variants + 1] = entry.key
+            end
+        end
+
+        biome.props[#biome.props + 1] = {
+            blocks = variants,
+            family = family.id,
+            cluster = {
+                scale = 4.2 + count * 0.8,
+                min = 0.58 + (count - 1) * 0.03,
+            },
+            scatter = {
+                scale = 2.0 + count * 0.28,
+                min = 0.54 + (count - 1) * 0.025,
+            },
+        }
+    end
+end
 
 return biomes

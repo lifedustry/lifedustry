@@ -12,6 +12,7 @@
 ]]
 
 local assets = require("engine.assets")
+local collectibles = require("src.data.collectibles")
 
 local items
 items = {
@@ -28,22 +29,11 @@ items = {
             local world_x = (x - screen.width / 2) / camera.zoom + camera.x
             local world_y = (y - screen.height / 2) / camera.zoom + camera.y
 
-            local destroyed, prop_name, ix, iy =
-                map.hit_prop(world_x, world_y, items.rock.axe, "tree", 50)
-            if prop_name == "tree" then
+            local _, prop_name, ix, iy =
+                map.hit_prop(world_x, world_y, items.rock.axe, nil, 50)
+            if prop_name then
                 assets.audios.sfx.hit:stop()
                 assets.audios.sfx.hit:play()
-                if destroyed then
-                    local mobs = require("engine.mobs")
-                    for _ = 1, love.math.random(1, 2) do
-                        mobs.create({
-                            x = ix * 64 + 32 + love.math.random(-16, 16),
-                            y = iy * 64 + 32 + love.math.random(-16, 16),
-                            item = "stick",
-                            type = "item",
-                        })
-                    end
-                end
                 return
             end
 
@@ -126,6 +116,31 @@ items = {
         isConsumable = false,
     },
     mushroom = { name = "mushroom"},
+    -- Farming: seeds are planted on grass and grow into harvestable crops.
+    wheat_seeds = {
+        name = "Wheat Seeds",
+        type = "seed",
+        crop = "wheat",
+        isConsumable = true,
+    },
+    turnip_seeds = {
+        name = "Turnip Seeds",
+        type = "seed",
+        crop = "turnip",
+        isConsumable = true,
+    },
+    wheat = {
+        name = "Wheat",
+        isConsumable = false,
+    },
+    -- Baked from farmed wheat; restores health when eaten.
+    bread = {
+        name = "Bread",
+        type = "stat",
+        isConsumable = true,
+        amount = 25,
+        stat = "hp",
+    },
     -- Crafting material dropped by trees chopped with a rock.
     stick = {
         name = "Stick",
@@ -175,21 +190,11 @@ items = {
 
             local world_x = (x - screen.width / 2) / camera.zoom + camera.x
             local world_y = (y - screen.height / 2) / camera.zoom + camera.y
-            local destroyed, prop_name, ix, iy =
-                map.hit_prop(world_x, world_y, items.sword.axe, "tree", 50)
-            if prop_name == "tree" then
+            local _, prop_name, ix, iy =
+                map.hit_prop(world_x, world_y, items.sword.axe, nil, 50)
+            if prop_name then
                 assets.audios.sfx.hit:stop()
                 assets.audios.sfx.hit:play()
-                if destroyed then
-                    for _ = 1, love.math.random(1, 2) do
-                        mobs.create({
-                            x = ix * 64 + 32 + love.math.random(-16, 16),
-                            y = iy * 64 + 32 + love.math.random(-16, 16),
-                            item = "stick",
-                            type = "item",
-                        })
-                    end
-                end
             end
         end
     },
@@ -197,4 +202,27 @@ items = {
     slingshot = { name = "slingshot", texture = assets.textures.slingshot},
 
 }
+
+-- Item counterparts for the collectible wildflower props. They are finite
+-- placeable blocks so a cut flower can be placed back in the world.
+for _, entry in ipairs(collectibles.list) do
+    items[entry.key] = {
+        name = entry.name,
+        type = "block",
+        isConsumable = true,
+        collectible = true,
+    }
+end
+
+-- Buildable constructions (src/data/constructions.lua): finite placeable
+-- blocks; a refused placement (occupied tile, player in the way) is free.
+for _, entry in ipairs(require("src.data.constructions").list) do
+    items[entry.key] = {
+        name = entry.name,
+        type = "block",
+        isConsumable = true,
+        construction = true,
+    }
+end
+
 return items

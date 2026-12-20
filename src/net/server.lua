@@ -11,7 +11,10 @@ local PORT = 9111
 local entity_definitions = require("src.data.entities")
 local item_definitions = require("src.data.items")
 local block_definitions = require("src.data.blocks")
+local crops = require("src.data.crops")
+local gathering = require("src.core.gathering")
 local worldgen = require("src.core.worldgen")
+local collision = require("src.core.collision")
 local TILE_SIZE = 64
 
 local server = {
@@ -47,6 +50,15 @@ local function broadcast(packet, except_peer)
 	for peer in pairs(server.player) do
 		if peer ~= except_peer then peer:send(encoded) end
 	end
+end
+
+local function send_pickup(peer, item, count)
+	if not peer or not item then return end
+	peer:send(protocol.code({
+		action = "pickup",
+		item = item,
+		count = math.max(1, math.floor(tonumber(count) or 1)),
+	}))
 end
 
 local function normalize_username(raw)
@@ -107,6 +119,33 @@ local function get_tile(ix, iy)
 	return ground, ground_rotation, prop, prop_rotation, prop_hp
 end
 
+--- Collision lookup for src/core/collision.lua. Constructions are only ever
+--- placed by players, so they always live in map_edits (no worldgen query).
+local function construction_at(ix, iy)
+	local edit = server.map_edits[tile_key(ix, iy)]
+	local name = edit and edit.prop
+	local definition = name and block_definitions[name]
+	if definition and definition.shape then
+		return definition, edit.prop_rotation or 0
+	end
+end
+
+--- True when a construction may be built on a tile: the prop layer is empty
+--- and no other player stands on it (nobody can be walled in). The builder
+--- itself is checked by its client, which knows its up-to-date position
+--- (the server copy lags behind by a few move packets).
+local function can_build(ix, iy, builder)
+	local _, _, prop = get_tile(ix, iy)
+	if prop then return false end
+	for _, other in pairs(server.player) do
+		if other ~= builder and other.initialized and other.x and other.y
+			and collision.box_overlaps_tile(other.x, other.y, collision.PLAYER_HALF, ix, iy) then
+			return false
+		end
+	end
+	return true
+end
+
 local function send_tile_batch(peer, tiles)
 	if #tiles == 0 then return end
 	local records = {}
@@ -165,6 +204,8 @@ local function place_block(peer, data)
 	local dy = (iy - math.floor(player.y / TILE_SIZE)) * TILE_SIZE
 	if dx * dx + dy * dy > (32 * TILE_SIZE) ^ 2 then return end
 
+	if block.construction and not can_build(ix, iy, player) then return end
+
 	local rotation = block.rotatable and (math.floor(tonumber(data.rotation) or 0) % 4) or 0
 	local layer = data.layer or block.layer or "block"
 	if layer ~= "prop" then layer = "block" end
@@ -174,6 +215,7 @@ local function place_block(peer, data)
 		edit.prop = block_name
 		edit.prop_rotation = rotation
 		edit.prop_hp = block.hp
+		edit.prop_age = nil
 	else
 		edit.block = block_name
 		edit.rotation = rotation
@@ -198,6 +240,7 @@ local function remove_prop(peer, data)
 	edit.prop = false
 	edit.prop_rotation = 0
 	edit.prop_hp = nil
+	edit.prop_age = nil
 	server.map_edits[key] = edit
 	broadcast({ action = "prop_remove", ix = ix, iy = iy })
 end
@@ -223,10 +266,108 @@ local function pickup_prop(peer, data)
 	edit.prop = false
 	edit.prop_rotation = 0
 	edit.prop_hp = nil
+	edit.prop_age = nil
 	server.map_edits[key] = edit
 	for _, sent in pairs(server.sent_tiles) do sent[key] = true end
 	broadcast({ action = "prop_remove", ix = ix, iy = iy })
-	peer:send(protocol.code({ action = "pickup", item = definition.pickup }))
+	local count = gathering.roll_pickup_count(definition, math.random)
+	if count > 0 then send_pickup(peer, definition.pickup, count) end
+end
+
+--- Hand-harvests a non-crop prop marked `harvest`: removes it for
+--- everyone and sends the rolled drops to the requester.
+local function harvest_prop(peer, data)
+	local player = server.player[peer]
+	local ix, iy = tonumber(data.ix), tonumber(data.iy)
+	if not player or not player.initialized or not ix or not iy then return end
+	if ix ~= math.floor(ix) or iy ~= math.floor(iy) then return end
+
+	local center_x, center_y = ix * TILE_SIZE + TILE_SIZE / 2, iy * TILE_SIZE + TILE_SIZE / 2
+	local dx, dy = player.x - center_x, player.y - center_y
+	if dx * dx + dy * dy > (6 * TILE_SIZE) ^ 2 then return end
+
+	local _, _, prop = get_tile(ix, iy)
+	local definition = prop and block_definitions[prop]
+	if not definition or not definition.harvest or definition.crop then return end
+
+	local key = tile_key(ix, iy)
+	local edit = server.map_edits[key] or {}
+	edit.prop = false
+	edit.prop_rotation = 0
+	edit.prop_hp = nil
+	edit.prop_age = nil
+	server.map_edits[key] = edit
+	broadcast({ action = "prop_remove", ix = ix, iy = iy })
+
+	for _, drop in ipairs(gathering.roll_drops(definition, math.random)) do
+		send_pickup(peer, drop.item, drop.count)
+	end
+end
+
+--- Plants a seed on an empty grass tile within reach. The crop starts at
+--- its first growth stage; simulate() advances stages over time.
+local function plant_crop(peer, data)
+	local player = server.player[peer]
+	local ix, iy = tonumber(data.ix), tonumber(data.iy)
+	local crop = crops[tostring(data.crop or "")]
+	if not player or not player.initialized or not crop or not ix or not iy then return end
+	if ix ~= math.floor(ix) or iy ~= math.floor(iy) then return end
+
+	local center_x, center_y = ix * TILE_SIZE + TILE_SIZE / 2, iy * TILE_SIZE + TILE_SIZE / 2
+	local dx, dy = player.x - center_x, player.y - center_y
+	if dx * dx + dy * dy > (6 * TILE_SIZE) ^ 2 then return end
+
+	local ground, _, prop = get_tile(ix, iy)
+	local soil = crop.soil or { grass = true }
+	if not ground or not soil[ground] then return end
+	if prop then return end
+	if not crop.stages or not crop.stages[1] then return end
+
+	local key = tile_key(ix, iy)
+	local edit = server.map_edits[key] or {}
+	edit.prop = crop.stages[1]
+	edit.prop_rotation = 0
+	edit.prop_hp = nil
+	edit.prop_age = 0
+	server.map_edits[key] = edit
+	broadcast({
+		action = "map_tile", ix = ix, iy = iy,
+		layer = "prop", block = crop.stages[1], rotation = 0,
+	})
+end
+
+--- Harvests a mature crop by hand: removes it for everyone and sends the
+--- harvested produce and replacement seeds to the requester.
+local function harvest_crop(peer, data)
+	local player = server.player[peer]
+	local ix, iy = tonumber(data.ix), tonumber(data.iy)
+	if not player or not player.initialized or not ix or not iy then return end
+	if ix ~= math.floor(ix) or iy ~= math.floor(iy) then return end
+
+	local center_x, center_y = ix * TILE_SIZE + TILE_SIZE / 2, iy * TILE_SIZE + TILE_SIZE / 2
+	local dx, dy = player.x - center_x, player.y - center_y
+	if dx * dx + dy * dy > (6 * TILE_SIZE) ^ 2 then return end
+
+	local _, _, prop = get_tile(ix, iy)
+	local definition = prop and block_definitions[prop]
+	local crop = definition and definition.crop and crops[definition.crop]
+	if not crop or not definition.harvest then return end
+
+	local key = tile_key(ix, iy)
+	local edit = server.map_edits[key] or {}
+	edit.prop = false
+	edit.prop_rotation = 0
+	edit.prop_hp = nil
+	edit.prop_age = nil
+	server.map_edits[key] = edit
+	broadcast({ action = "prop_remove", ix = ix, iy = iy })
+
+	local produce_count = math.random(crop.yield_min or 1, crop.yield_max or 1)
+	send_pickup(peer, crop.produce, produce_count)
+	if crop.seed then
+		local seed_count = math.random(crop.seed_min or 1, crop.seed_max or 1)
+		send_pickup(peer, crop.seed, seed_count)
+	end
 end
 
 --- Applies authoritative axe damage to a prop (tree). The server keeps the
@@ -256,18 +397,21 @@ local function damage_prop(peer, data)
 		edit.prop = false
 		edit.prop_rotation = 0
 		edit.prop_hp = nil
+		edit.prop_age = nil
 		server.map_edits[key] = edit
 		for _, sent in pairs(server.sent_tiles) do sent[key] = true end
 		broadcast({ action = "prop_remove", ix = ix, iy = iy })
 
-		-- Tree loot, exactly like the offline game (1-2 sticks).
-		for _ = 1, math.random(1, 2) do
-			server.spawn_entity({
-				type = "item",
-				item = "stick",
-				x = ix * TILE_SIZE + TILE_SIZE / 2 + math.random(-16, 16),
-				y = iy * TILE_SIZE + TILE_SIZE / 2 + math.random(-16, 16),
-			})
+		-- Roll the prop definition's drops (e.g. 1-2 sticks from a tree).
+		for _, drop in ipairs(gathering.roll_drops(definition, math.random)) do
+			for _ = 1, drop.count do
+				server.spawn_entity({
+					type = "item",
+					item = drop.item,
+					x = ix * TILE_SIZE + TILE_SIZE / 2 + math.random(-16, 16),
+					y = iy * TILE_SIZE + TILE_SIZE / 2 + math.random(-16, 16),
+				})
+			end
 		end
 	else
 		edit.prop_hp = hp
@@ -344,8 +488,9 @@ local function move_towards(entity, x, y, speed, dt)
 	local distance = math.sqrt(dx * dx + dy * dy)
 	if distance > 1 then
 		local step = math.min(distance, speed * dt)
-		entity.x = entity.x + dx / distance * step
-		entity.y = entity.y + dy / distance * step
+		-- Walking mobs collide with constructions like the player does.
+		entity.x, entity.y = collision.move(construction_at, entity.x, entity.y,
+			dx / distance * step, dy / distance * step, collision.MOB_HALF)
 	end
 end
 
@@ -648,8 +793,47 @@ local function simulate_entity(entity, dt)
 	end
 end
 
+--- Advances planted crops through their growth stages. Crop timers live on
+--- `map_edits[key].prop_age`; each stage change is broadcast as a map_tile.
+local function grow_crops(dt)
+	if not dt or dt <= 0 then return end
+	for key, edit in pairs(server.map_edits) do
+		local prop_name = edit.prop
+		local definition = type(prop_name) == "string" and block_definitions[prop_name]
+		local crop = definition and definition.crop and crops[definition.crop]
+		if crop and definition.crop_stage and definition.crop_stage < #crop.stages then
+			local age = (edit.prop_age or 0) + dt
+			local stage = definition.crop_stage
+			while stage < #crop.stages do
+				local interval = (crop.stage_times and crop.stage_times[stage])
+					or crop.stage_time or 5
+				if interval <= 0 then interval = 0.001 end
+				if age < interval then break end
+				age = age - interval
+				stage = stage + 1
+			end
+			if stage ~= definition.crop_stage then
+				local next_name = crop.stages[stage]
+				edit.prop = next_name
+				edit.prop_rotation = 0
+				local next_def = block_definitions[next_name]
+				edit.prop_hp = next_def and next_def.hp or nil
+				local ix, iy = tostring(key):match("^(-?%d+),(-?%d+)$")
+				if ix then
+					broadcast({
+						action = "map_tile", ix = tonumber(ix), iy = tonumber(iy),
+						layer = "prop", block = next_name, rotation = 0,
+					})
+				end
+			end
+			if stage >= #crop.stages then edit.prop_age = nil else edit.prop_age = age end
+		end
+	end
+end
+
 local function simulate(dt)
 	local delta = math.max(0, math.min(tonumber(dt) or 1 / 60, 0.25))
+	grow_crops(delta)
 	local ids = {}
 	for id in pairs(server.entities) do ids[#ids + 1] = id end
 	for _, id in ipairs(ids) do
@@ -762,6 +946,12 @@ function server.update(timeout, dt)
 				remove_prop(event.peer, data)
 			elseif data.action == "pickup_prop" then
 				pickup_prop(event.peer, data)
+			elseif data.action == "harvest_prop" then
+				harvest_prop(event.peer, data)
+			elseif data.action == "plant_crop" then
+				plant_crop(event.peer, data)
+			elseif data.action == "harvest_crop" then
+				harvest_crop(event.peer, data)
 			elseif data.action == "damage_prop" then
 				damage_prop(event.peer, data)
 			elseif data.action == "damage" then

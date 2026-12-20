@@ -73,5 +73,10 @@ crafting.add("rock", "stick", "sword")          -- stone tool
 crafting.add("grass", "stick", "bush")          -- planted decoration
 crafting.add("water", "snowflake", "snow")      -- frozen block
 crafting.add("rock", "sand", "stone")           -- compacted stone
+crafting.add("grass", "water", "wheat_seeds", 3) -- farm seeds
+crafting.add("grass", "rock", "turnip_seeds", 3) -- farm seeds
+crafting.add("wheat", "water", "bread")          -- farm food
+crafting.add("stick", "pebble", "wood_block", 1, 4, 1)     -- planks pegged together
+crafting.add("wood_block", "bush", "wood_ramp", 2, 2, 1)   -- logs lashed with vines
 
 return crafting

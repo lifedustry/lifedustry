@@ -177,21 +177,33 @@ function hotbar.update(dt)
             -- Empty slot, or item missing from items.lua: nothing to do
             -- (this guard also prevents indexing items[nil]).
             local def = usedItem and usedItem.name and items[usedItem.name]
-            if not def then return end
+            if not def then
+                -- Empty hand: click a mature crop to harvest it by hand.
+                local camera = require("src.core.camera")
+                local world_x = (screen.mouse.x - screen.width / 2) / camera.zoom + camera.x
+                local world_y = (screen.mouse.y - screen.height / 2) / camera.zoom + camera.y
+                local ix = math.floor(world_x / 64)
+                local iy = math.floor(world_y / 64)
+                if not map.harvest_crop(ix, iy) then
+                    map.harvest_prop(ix, iy)
+                end
+                return
+            end
 
             local type = def.type
+            local consumed = true
             if type then
                 if type == "custom" then
                     -- Custom items carry their own onUse(x, y).
                     if def.onUse then
-                        def.onUse(screen.mouse.x, screen.mouse.y)
+                        consumed = def.onUse(screen.mouse.x, screen.mouse.y) ~= false
                     else
                         print("no custom script for custom type in src/data/items for the item " .. usedItem.name)
                     end
                 else
                     -- Shared behaviour, dispatched by item type.
                     if itemType[type] then
-                        itemType[type].onUse(usedItem.name)
+                        consumed = itemType[type].onUse(usedItem.name) ~= false
                     else
                         print("this type of item doesnt exist look in src/data/itemsTypes -->" .. type)
                     end
@@ -201,7 +213,7 @@ function hotbar.update(dt)
             end
 
             -- Consumables lose one unit; an emptied stack becomes an empty slot.
-            if def.isConsumable then
+            if def.isConsumable and consumed then
                 usedItem.number = (usedItem.number or 0) - 1
                 if usedItem.number == 0 then
                     inventory.list[inventory.selected] = {}

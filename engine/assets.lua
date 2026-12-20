@@ -113,8 +113,9 @@ function assets.load()
                 ext = ext and ext:lower()
 
                 if name and (ext == "png" or ext == "jpg" or ext == "jpeg") then
-                    -- Already loaded (preload / explicit load)? Reuse it.
-                    local image = node[name] or assets.textures[name]
+                    -- Keep one image per folder node so identical basenames in
+                    -- item/ and prop/ resolve to their own artwork.
+                    local image = node[name]
                         or love.graphics.newImage(full, {mipmaps = true})
 
                     node[name] = image
@@ -129,11 +130,17 @@ function assets.load()
     print("assets: " .. loaded .. " images found in assets/textures")
 
     -- Safety net: an item/block without a texture must not crash the HUD.
+    local item_textures = assets.textures.item or {}
+    local prop_textures = assets.textures.prop or {}
+    local block_textures = assets.textures.block or {}
     for name, item in pairs(items) do
-        item.texture = item.texture or assets.textures[name] or assets.textures.god
+        item.texture = item.texture or item_textures[name]
+            or assets.textures[name] or assets.textures.god
     end
     for name, block in pairs(blocks) do
-        block.texture = block.texture or assets.textures[name]
+        local layered = (block.layer == "prop" and prop_textures[name])
+            or block_textures[name] or prop_textures[name]
+        block.texture = block.texture or layered or assets.textures[name]
             or (items[name] and items[name].texture)
     end
 

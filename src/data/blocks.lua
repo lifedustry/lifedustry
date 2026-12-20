@@ -20,6 +20,17 @@
       * scale        — extra draw scale on top of the automatic tile fit
       * hp           — damage needed to break the prop (requires a tool `axe`)
       * pickup       — item key collected by hand when walking over the prop
+      * pickup_min   — minimum pickup amount (default 1)
+      * pickup_max   — maximum pickup amount (default pickup_min)
+      * drops        — list of { item, min, max } rewards for harvest/break
+      * crop         — crop key from src/data/crops.lua (crop growth stages)
+      * crop_stage   — 1-based growth stage index of a crop prop
+      * harvest      — true on the final crop stage, or on hand-harvestable props
+      * collectible  — true for naturally generated gatherable props
+      * construction — true for buildable structures (src/data/constructions.lua)
+      * shape        — collision shape ("solid", "ramp"), see src/core/collision.lua
+      * height       — surface height of the shape, in levels
+      * shadow       — constructions: cast a drop shadow on the ground
 ]]
 
 local assets = require("engine.assets")
@@ -83,6 +94,7 @@ local blocks = {
 		above_player = true,
 		scale = 1.5, -- 96 px wide crown on a 64 px tile
 		hp = 30,     -- broken after 3 rock hits or 2 sword hits
+		drops = { { item = "stick", min = 1, max = 2 } },
 	},
 	-- Ground prop seen from above; drawn below the player like a floor detail.
 	bush = {
@@ -105,5 +117,63 @@ local blocks = {
 		pickup = "pebble",
 	},
 }
+
+-- Crop growth stage props, generated from src/data/crops.lua so a crop's
+-- visuals and timings stay data-driven.
+local crops = require("src.data.crops")
+for crop_key, crop in pairs(crops) do
+	if type(crop) == "table" and crop.stages then
+		for stage, block_name in ipairs(crop.stages) do
+			blocks[block_name] = {
+				name = block_name,
+				layer = "prop",
+				scale = 1.0,
+				anchor = "bottom",
+				crop = crop_key,
+				crop_stage = stage,
+				harvest = stage == #crop.stages,
+			}
+		end
+	end
+end
+
+-- Naturally generated wildflower props (src/data/collectibles.lua): they are
+-- cut with a tool like trees and drop their matching item.
+local collectibles = require("src.data.collectibles")
+for _, entry in ipairs(collectibles.list) do
+	blocks[entry.key] = {
+		name = entry.name,
+		layer = "prop",
+		scale = entry.scale or 1.0,
+		anchor = "bottom",
+		above_player = entry.above_player,
+		pickup = entry.pickup,
+		pickup_min = entry.pickup_min,
+		pickup_max = entry.pickup_max,
+		hp = entry.hp,
+		harvest = entry.harvest,
+		drops = entry.drops,
+		collectible = true,
+	}
+end
+
+-- Buildable constructions (src/data/constructions.lua): solid props with a
+-- collision `shape` (see src/core/collision.lua). Breaking one with a sword
+-- or a rock gives it back.
+local constructions = require("src.data.constructions")
+for _, entry in ipairs(constructions.list) do
+	blocks[entry.key] = {
+		name = entry.key,
+		layer = "prop",
+		scale = 1.0,
+		construction = true,
+		shape = entry.shape,
+		height = entry.height or 1,
+		rotatable = entry.rotatable,
+		hp = entry.hp,
+		drops = entry.drops or { { item = entry.key, min = 1, max = 1 } },
+		shadow = entry.shadow ~= false,
+	}
+end
 
 return blocks

@@ -141,7 +141,7 @@ local function receive_packet(data)
         local id = tonumber(data.entity_id)
         if id then remove_remote_entity(id) end
     elseif data.action == "pickup" then
-        require("engine.inventory").add(data.item, 1)
+        require("engine.inventory").add(data.item, tonumber(data.count) or 1)
     elseif data.action == "player_damage" then
         local p = require("src.core.player")
         local amount = tonumber(data.amount) or 0
@@ -265,6 +265,40 @@ function client.request_pickup_prop(ix, iy)
     if not client.connected or not client.server then return false end
     client.server:send(protocol.code({
         action = "pickup_prop",
+        ix = ix,
+        iy = iy,
+    }))
+    return true
+end
+
+--- Asks the server to hand-harvest a hand-harvestable prop.
+function client.request_harvest_prop(ix, iy)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "harvest_prop",
+        ix = ix,
+        iy = iy,
+    }))
+    return true
+end
+
+--- Asks the server to plant a crop seed at tile ix,iy.
+function client.request_plant_crop(ix, iy, crop)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "plant_crop",
+        ix = ix,
+        iy = iy,
+        crop = crop,
+    }))
+    return true
+end
+
+--- Asks the server to harvest a mature crop at tile ix,iy.
+function client.request_harvest_crop(ix, iy)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "harvest_crop",
         ix = ix,
         iy = iy,
     }))
