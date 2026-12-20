@@ -53,7 +53,11 @@ function settings.load()
 			height = 35,
 			hover = 1.30,
 			-- Reload the translation table for the typed language code.
-			callback = function() locales.load(gui.get("lang", "text")) end
+			-- Show the code actually loaded (e.g. "en" when unknown).
+			callback = function()
+				local loaded = locales.load(gui.get("lang", "text"))
+				gui.edit("lang", "text", loaded)
+			end
 		})
 end
 
