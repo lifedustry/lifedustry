@@ -130,7 +130,12 @@ function hotbar.update(dt)
     end
 
     function love.wheelmoved(x, y) -- item selection with the mouse wheel
-        if gui.is_typing() or inventory_ui.is_open or crafting_ui.is_open then return end
+        if gui.is_typing() then return end
+        if crafting_ui.is_open then
+            crafting_ui.wheelmoved(y)
+            return
+        end
+        if inventory_ui.is_open then return end
 
         if y > 0 then
             -- Scroll up: skip empty slots onwards, wrapping around at the end.

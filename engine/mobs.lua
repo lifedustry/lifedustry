@@ -58,6 +58,8 @@ local function create_local(args)
     if stat.type == "item" then
         local item_def = stat.item and items[stat.item]
         texture = item_def and item_def.texture or assets.textures.player
+    elseif stat.texture then
+        texture = assets.textures[stat.texture] or texture
     end
     -- Draw origin, centred by default so sprite and collision/hitbox agree.
     stat.offset = stat.offset or {x = (texture:getWidth() / 2), y = (texture:getHeight() / 2)}
@@ -237,16 +239,24 @@ function mobs.draw()
         and mob.y > ((0 - (screen.height / camera.zoom)/2) + camera.y)
         and mob.y < (((screen.height / camera.zoom)/2) + camera.y) then
         -- Items on the ground use their item icon; other mobs use their
-        -- entity sprite (falling back to the player sprite).
+        -- entity sprite (a prototype may point at another texture, e.g. the
+        -- boss reuses the snowman), falling back to the player sprite.
         if mob.type == "item" then
             mobs.currentTexture = items[mob.item].texture
         else
-            mobs.currentTexture = assets.textures[mob.type] or assets.textures["player"]
+            mobs.currentTexture = (mob.texture and assets.textures[mob.texture])
+                or assets.textures[mob.type] or assets.textures["player"]
         end
 
-        -- Day/night tint, same as the ground, and tile-sized rendering.
-        love.graphics.setColor(time.timer /10000, time.timer/10000, time.timer/10000)
-        local s = assets.scale(mobs.currentTexture, 64) -- same size as tiles
+        -- Day/night tint, same as the ground, plus optional entity tint.
+        local tint = mob.tint
+        local tr = tint and tint[1] or 1
+        local tg = tint and tint[2] or 1
+        local tb = tint and tint[3] or 1
+        local day = time.timer / 10000
+        love.graphics.setColor(day * tr, day * tg, day * tb)
+        local size = mob.size or 64
+        local s = assets.scale(mobs.currentTexture, size) -- 64 px tiles, bigger bosses
         local rotation = 0
         if mob.type == "player" then
             -- Remote players use exactly the same scale/rotation as local.
@@ -269,11 +279,14 @@ function mobs.draw()
 
         love.graphics.setColor(1, 1, 1, 1)
         -- Every damageable entity shows its HP above the sprite when hurt.
+        -- Bosses use a wider bar.
         if mob.hp and mob.maxhp and mob.maxhp > 0 and mob.hp < mob.maxhp then
-            healthbar.draw(mob.x, mob.y - 44, mob.hp, mob.maxhp, 40, 5)
+            local bar_width = mob.type == "boss" and 120 or 40
+            local bar_height = mob.type == "boss" and 8 or 5
+            healthbar.draw(mob.x, mob.y - size / 2 - 12, mob.hp, mob.maxhp, bar_width, bar_height)
         end
-        if mob.name then
-            ui.print_centered(tostring(mob.name), mob.x, mob.y - 20)
+        if mob.name and mob.name ~= "" then
+            ui.print_centered(tostring(mob.name), mob.x, mob.y - size / 2 + 12)
         end
     end
     end

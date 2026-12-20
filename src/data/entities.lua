@@ -170,6 +170,100 @@ local entities = {
             end
         end
     },
+    -- Boss: high-HP chaser with contact damage, snowball volleys and minion
+    -- summons at low health. Drawn with a bigger, blue-tinted snowman sprite.
+    boss = {
+        name = "Snow Titan",
+        texture = "snowman",
+        size = 112,
+        tint = {0.65, 0.8, 1},
+        hp = 200,
+        speed = 85,
+        touch_damage = 15,
+        touch_cooldown = 1.1,
+        volley_interval = 2.8,
+        -- Death: drop apples, sticks and a pumpkin.
+        Ondead = function(id)
+            local mobs = require("engine.mobs")
+            local mob = mobs.list[id]
+            if not mob then return end
+            local x, y = mob.x, mob.y
+            for _ = 1, 4 do
+                mobs.create({
+                    x = x + love.math.random(-48, 48),
+                    y = y + love.math.random(-48, 48),
+                    item = "apple",
+                    type = "item",
+                })
+            end
+            for _ = 1, 2 do
+                mobs.create({
+                    x = x + love.math.random(-48, 48),
+                    y = y + love.math.random(-48, 48),
+                    item = "stick",
+                    type = "item",
+                })
+            end
+            mobs.create({ x = x, y = y, item = "pumpkin", type = "item" })
+            mobs.delete(id)
+        end,
+        update = function(dt, id)
+            local mobs = require("engine.mobs")
+            local player = require("src.core.player")
+            local mob = mobs.list[id]
+            if not mob then return end
+
+            mob.touch_timer = (mob.touch_timer or 0) + dt
+            mob.attack_timer = (mob.attack_timer or 0) + dt
+
+            local dx, dy = player.x - mob.x, player.y - mob.y
+            local distance = math.sqrt(dx * dx + dy * dy)
+            local ratio = mob.maxhp > 0 and mob.hp / mob.maxhp or 0
+            local phase = ratio <= 0.35 and 2 or (ratio <= 0.65 and 1 or 0)
+
+            -- Chase the player (faster in later phases).
+            local speed = (mob.speed or 85) + phase * 25
+            if distance > 64 and distance < 1400 then
+                mob.x = mob.x + (dx / distance) * speed * dt
+                mob.y = mob.y + (dy / distance) * speed * dt
+            end
+
+            -- Contact damage.
+            if distance < 68 and mob.touch_timer >= (mob.touch_cooldown or 1.1) then
+                player.hit(mob.touch_damage or 15)
+                mob.touch_timer = 0
+            end
+
+            -- Volley of snowballs around the boss.
+            local interval = (mob.volley_interval or 2.8) - phase * 0.5
+            if distance < 900 and mob.attack_timer >= interval then
+                mob.attack_timer = 0
+                local count = 2 + phase
+                for i = 1, count do
+                    local angle = ((i - 1) / count) * math.pi * 2
+                    mobs.create({
+                        x = mob.x + math.cos(angle) * 40,
+                        y = mob.y + math.sin(angle) * 40,
+                        type = "snowball",
+                    })
+                end
+            end
+
+            -- Summon two snowmen when crossing 65% and 35% HP.
+            if phase >= 1 and not mob.summoned_phase1 then
+                mob.summoned_phase1 = true
+                for i = -1, 1, 2 do
+                    mobs.create({ x = mob.x + i * 80, y = mob.y, type = "snowman" })
+                end
+            end
+            if phase >= 2 and not mob.summoned_phase2 then
+                mob.summoned_phase2 = true
+                for i = -1, 1, 2 do
+                    mobs.create({ x = mob.x, y = mob.y + i * 80, type = "snowman" })
+                end
+            end
+        end,
+    },
     player = {
         update = function(dt, id)
             local mobs = require("engine.mobs")

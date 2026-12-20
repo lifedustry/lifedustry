@@ -70,6 +70,71 @@ local function decode_length(s, i)
 	return ((a * 256 + b) * 256 + c) * 256 + d
 end
 
+--- True for a usable non-loopback IPv4 address.
+local function is_lan_ipv4(ip)
+	if type(ip) ~= "string" then return false end
+	if not ip:match("^%d+%.%d+%.%d+%.%d+$") then return false end
+	return not ip:match("^127%.") and ip ~= "0.0.0.0"
+end
+
+--- Best-effort local LAN IP address of this machine (IPv4).
+--- Probes the OS routing table with connected UDP sockets (no packet is
+--- sent), then falls back to resolving the hostname. Returns nil if unknown.
+---@return string|nil
+function transport.local_ip()
+	local function probe(host, port)
+		local udp_ctor = socket.udp4 or socket.udp
+		if not udp_ctor then return nil end
+		local ok, udp = pcall(udp_ctor)
+		if not ok or not udp then return nil end
+		local ip
+		pcall(function()
+			local connected, err = udp:setpeername(host, port)
+			if connected == nil and err then return end
+			if connected == false then return end
+			local addr = udp:getsockname()
+			if is_lan_ipv4(addr) then ip = addr end
+		end)
+		pcall(udp.close, udp)
+		return ip
+	end
+
+	-- Public/private probe targets: the route chosen reveals our LAN address.
+	for _, target in ipairs({
+		{ "8.8.8.8", 53 },
+		{ "1.1.1.1", 53 },
+		{ "192.168.1.1", 80 },
+		{ "192.168.0.1", 80 },
+		{ "10.0.0.1", 80 },
+		{ "172.16.0.1", 80 },
+	}) do
+		local ip = probe(target[1], target[2])
+		if ip then return ip end
+	end
+
+	-- Fallback: resolve this machine's hostname.
+	if socket.dns and socket.dns.gethostname then
+		local ok_host, hostname = pcall(socket.dns.gethostname)
+		if ok_host and hostname then
+			if socket.dns.getaddrinfo then
+				local ok_info, infos = pcall(socket.dns.getaddrinfo, hostname)
+				if ok_info and type(infos) == "table" then
+					for _, info in ipairs(infos) do
+						local addr = type(info) == "table" and (info.addr or info[1])
+						if is_lan_ipv4(addr) then return addr end
+					end
+				end
+			end
+			if socket.dns.toip then
+				local ok_ip, ip = pcall(socket.dns.toip, hostname)
+				if ok_ip and is_lan_ipv4(ip) then return ip end
+			end
+		end
+	end
+
+	return nil
+end
+
 --- Splits "host", "host:port", "[v6]", "[v6]:port" or a bare IPv6 literal.
 function transport.parse_address(text, default_port)
 	text = tostring(text or ""):match("^%s*(.-)%s*$")

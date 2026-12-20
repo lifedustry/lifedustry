@@ -19,6 +19,7 @@
       * anchor       — "center" (default) or "bottom" (rooted on the tile bottom)
       * scale        — extra draw scale on top of the automatic tile fit
       * hp           — damage needed to break the prop (requires a tool `axe`)
+      * pickup       — item key collected by hand when walking over the prop
 ]]
 
 local assets = require("engine.assets")
@@ -88,6 +89,20 @@ local blocks = {
 		name = "bush",
 		layer = "prop",
 		scale = 0.9,
+	},
+	-- Rocky ground prop; replaces bushes in natural generation.
+	rock = {
+		name = "rock",
+		layer = "prop",
+		scale = 1.0,
+	},
+	-- Small hand-pickable pebbles scattered on the ground.
+	-- Walking over one collects the item named by `pickup`.
+	pebble = {
+		name = "pebble",
+		layer = "prop",
+		scale = 0.45,
+		pickup = "pebble",
 	},
 }
 

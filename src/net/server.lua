@@ -24,6 +24,7 @@ local server = {
 	sent_tiles = {},
 	port = nil,
 	address = nil,
+	local_ip = nil,
 	is_lan = false,
 }
 
@@ -199,6 +200,33 @@ local function remove_prop(peer, data)
 	edit.prop_hp = nil
 	server.map_edits[key] = edit
 	broadcast({ action = "prop_remove", ix = ix, iy = iy })
+end
+
+--- Hand pickup of a ground prop (e.g. pebble): validates proximity, removes
+--- the prop for everyone and grants its `pickup` item to the requester.
+local function pickup_prop(peer, data)
+	local player = server.player[peer]
+	local ix, iy = tonumber(data.ix), tonumber(data.iy)
+	if not player or not player.initialized or not ix or not iy then return end
+	if ix ~= math.floor(ix) or iy ~= math.floor(iy) then return end
+
+	local center_x, center_y = ix * TILE_SIZE + TILE_SIZE / 2, iy * TILE_SIZE + TILE_SIZE / 2
+	local dx, dy = player.x - center_x, player.y - center_y
+	if dx * dx + dy * dy > 80 * 80 then return end
+
+	local _, _, prop = get_tile(ix, iy)
+	local definition = prop and block_definitions[prop]
+	if not definition or not definition.pickup then return end
+
+	local key = tile_key(ix, iy)
+	local edit = server.map_edits[key] or {}
+	edit.prop = false
+	edit.prop_rotation = 0
+	edit.prop_hp = nil
+	server.map_edits[key] = edit
+	for _, sent in pairs(server.sent_tiles) do sent[key] = true end
+	broadcast({ action = "prop_remove", ix = ix, iy = iy })
+	peer:send(protocol.code({ action = "pickup", item = definition.pickup }))
 end
 
 --- Applies authoritative axe damage to a prop (tree). The server keeps the
@@ -491,6 +519,23 @@ local function apply_entity_damage(peer, data)
 	if entity.hp <= 0 then
 		if entity.type == "snowman" then
 			spawn_entity({ type = "item", item = "apple", x = entity.x, y = entity.y })
+		elseif entity.type == "boss" then
+			-- Boss loot: apples, sticks and a pumpkin.
+			for _ = 1, 4 do
+				spawn_entity({
+					type = "item", item = "apple",
+					x = entity.x + math.random(-48, 48),
+					y = entity.y + math.random(-48, 48),
+				})
+			end
+			for _ = 1, 2 do
+				spawn_entity({
+					type = "item", item = "stick",
+					x = entity.x + math.random(-48, 48),
+					y = entity.y + math.random(-48, 48),
+				})
+			end
+			spawn_entity({ type = "item", item = "pumpkin", x = entity.x, y = entity.y })
 		end
 		remove_entity(entity.id)
 	else
@@ -548,6 +593,49 @@ local function simulate_entity(entity, dt)
 		else
 			wander(entity, dt)
 		end
+	elseif entity.type == "boss" then
+		local definition = entity_definitions.boss or {}
+		entity.touch_timer = (entity.touch_timer or 0) + dt
+		entity.attack_timer = (entity.attack_timer or 0) + dt
+		local target, distance = nearest_player(entity.x, entity.y)
+		if target and distance then
+			local ratio = entity.maxhp > 0 and entity.hp / entity.maxhp or 0
+			local phase = ratio <= 0.35 and 2 or (ratio <= 0.65 and 1 or 0)
+			local speed = (definition.speed or 85) + phase * 25
+			if distance > 64 and distance < 1400 then
+				move_towards(entity, target.x, target.y, speed, dt)
+			end
+			if distance < 68 and entity.touch_timer >= (definition.touch_cooldown or 1.1) then
+				damage_player(target, definition.touch_damage or 15)
+				entity.touch_timer = 0
+			end
+			local interval = (definition.volley_interval or 2.8) - phase * 0.5
+			if distance < 900 and entity.attack_timer >= interval then
+				entity.attack_timer = 0
+				local count = 2 + phase
+				for i = 1, count do
+					local angle = ((i - 1) / count) * math.pi * 2
+					spawn_entity({
+						type = "snowball",
+						x = entity.x + math.cos(angle) * 40,
+						y = entity.y + math.sin(angle) * 40,
+						target_id = target.id,
+					})
+				end
+			end
+			if phase >= 1 and not entity.summoned_phase1 then
+				entity.summoned_phase1 = true
+				for i = -1, 1, 2 do
+					spawn_entity({ type = "snowman", x = entity.x + i * 80, y = entity.y })
+				end
+			end
+			if phase >= 2 and not entity.summoned_phase2 then
+				entity.summoned_phase2 = true
+				for i = -1, 1, 2 do
+					spawn_entity({ type = "snowman", x = entity.x, y = entity.y + i * 80 })
+				end
+			end
+		end
 	elseif entity.type == "ball" then
 		entity.x = entity.x + 60 * dt
 		entity.rotation = entity.rotation + 2 * dt
@@ -576,6 +664,15 @@ local function simulate(dt)
 	end
 end
 
+--- Best-effort local LAN IPv4 address, or nil when detection fails.
+local function detect_local_ip()
+	if transport.local_ip then
+		local ok, ip = pcall(transport.local_ip)
+		if ok and ip and ip ~= "" then return ip end
+	end
+	return nil
+end
+
 --- Starts the server. Use 127.0.0.1 for local-only play; nil, "*",
 --- "0.0.0.0" or "::" listen on every interface, IPv4 and IPv6.
 --- Pass port 0 to let the OS pick a random free port (stored in `server.port`).
@@ -594,6 +691,7 @@ function server.start(seed, address, port)
 
 	server.host = host
 	server.address = host.address
+	server.local_ip = detect_local_ip() or server.local_ip or "127.0.0.1"
 	local bound_port = tonumber(host.port)
 	if not bound_port or bound_port == 0 then
 		bound_port = (port ~= 0 and port) or PORT
@@ -662,6 +760,8 @@ function server.update(timeout, dt)
 				place_block(event.peer, data)
 			elseif data.action == "remove_prop" then
 				remove_prop(event.peer, data)
+			elseif data.action == "pickup_prop" then
+				pickup_prop(event.peer, data)
 			elseif data.action == "damage_prop" then
 				damage_prop(event.peer, data)
 			elseif data.action == "damage" then
@@ -745,6 +845,7 @@ function server.stop()
 	server.host = nil
 	server.port = nil
 	server.address = nil
+	server.local_ip = nil
 	server.is_lan = false
 	server.player = {}
 	server.entities = {}
@@ -801,6 +902,7 @@ function server.open_to_lan()
 	server.host = host
 	server.port = tonumber(host.port) or port
 	server.address = host.address
+	server.local_ip = detect_local_ip() or server.local_ip or "127.0.0.1"
 	server.is_lan = true
 	server.seed = seed
 	server.entities = entities
@@ -832,7 +934,7 @@ if standalone then
 	end
 
 	assert(server.start(123, "*"), "server failed to start")
-	print("server listening on [" .. server.host.address .. "]:" .. PORT .. " (IPv4 + IPv6)")
+	print(string.format("server listening on %s:%d (IPv4 + IPv6)", server.local_ip or "127.0.0.1", server.port or PORT))
 	print("seed = 123")
 	while true do
 		server.update(100, 0.1)

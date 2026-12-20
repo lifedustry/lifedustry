@@ -120,6 +120,11 @@ items = {
         amount = 13,
         stat = "hp",
 		},
+    -- Hand-picked small stone gathered from pebble props on the ground.
+    pebble = {
+        name = "Pebble",
+        isConsumable = false,
+    },
     mushroom = { name = "mushroom"},
     -- Crafting material dropped by trees chopped with a rock.
     stick = {

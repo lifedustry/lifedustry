@@ -260,6 +260,17 @@ function client.request_remove_prop(ix, iy)
     return true
 end
 
+--- Asks the server to hand-pick a ground prop (pebble) at tile ix,iy.
+function client.request_pickup_prop(ix, iy)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "pickup_prop",
+        ix = ix,
+        iy = iy,
+    }))
+    return true
+end
+
 --- Asks the server to apply axe damage to a prop (tree). The server owns the
 --- remaining HP and answers with `prop_hp` or `prop_remove`.
 function client.request_damage_prop(ix, iy, amount)

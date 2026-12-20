@@ -27,7 +27,7 @@ biomes.config = {
     temperature_scale = 32,
 }
 
--- Default biome: grassy meadows with trees and bushes.
+-- Default biome: grassy meadows with trees, rocks and small pebbles.
 biomes[1] = {
     id = "meadow",
     noises = {
@@ -44,14 +44,19 @@ biomes[1] = {
             scatter = {scale = 2.5, min = 0.58},
         },
         {
-            block = "bush",
+            block = "rock",
             cluster = {scale = 4, min = 0.72},
             scatter = {scale = 2, min = 0.55},
+        },
+        {
+            block = "pebble",
+            cluster = {scale = 3, min = 0.62},
+            scatter = {scale = 1.8, min = 0.58},
         },
     },
 }
 
--- Warm coast: sand with rare bushes.
+-- Warm coast: sand with rocks and scattered pebbles.
 biomes[2] = {
     id = "beach",
     noises = {
@@ -62,14 +67,19 @@ biomes[2] = {
     floor = "sand",
     props = {
         {
-            block = "bush",
+            block = "rock",
             cluster = {scale = 5, min = 0.80},
             scatter = {scale = 2, min = 0.62},
+        },
+        {
+            block = "pebble",
+            cluster = {scale = 3, min = 0.55},
+            scatter = {scale = 1.6, min = 0.52},
         },
     },
 }
 
--- Cold highlands: snow with sparse trees.
+-- Cold highlands: snow with sparse trees, rocks and pebbles.
 biomes[3] = {
     id = "tundra",
     noises = {
@@ -83,6 +93,16 @@ biomes[3] = {
             block = "tree",
             cluster = {scale = 6, min = 0.78},
             scatter = {scale = 2.5, min = 0.62},
+        },
+        {
+            block = "rock",
+            cluster = {scale = 4.5, min = 0.72},
+            scatter = {scale = 2, min = 0.58},
+        },
+        {
+            block = "pebble",
+            cluster = {scale = 3, min = 0.62},
+            scatter = {scale = 1.8, min = 0.58},
         },
     },
 }
@@ -98,7 +118,7 @@ biomes[4] = {
     floor = "water",
 }
 
--- High rocky biome: stone, no props.
+-- High rocky biome: stone ground with extra rocks, pebbles and no mobs.
 biomes[5] = {
     id = "rockland",
     noises = {
@@ -107,6 +127,18 @@ biomes[5] = {
     },
     mob = "run",
     floor = "stone",
+    props = {
+        {
+            block = "rock",
+            cluster = {scale = 4, min = 0.62},
+            scatter = {scale = 2, min = 0.52},
+        },
+        {
+            block = "pebble",
+            cluster = {scale = 3, min = 0.50},
+            scatter = {scale = 1.6, min = 0.50},
+        },
+    },
 }
 
 return biomes

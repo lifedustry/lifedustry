@@ -1,16 +1,13 @@
 --[[
-    crafting_ui.lua — 2D crafting table.
+    crafting_ui.lua — recipe-list crafting menu.
 
-    Layout: the inventory grid is shown on the left, and an empty 2D area on
-    the right. Items can be dragged:
-      * from an inventory slot into the 2D area (free placement);
-      * inside the 2D area to move them anywhere;
-      * from the 2D area back into an inventory slot.
+    Layout: the inventory grid is shown on the left and a list of recipes on
+    the right. Each row shows the result and its ingredient icons:
+      * recipes for which the player has at least one ingredient are listed;
+      * a recipe the player cannot afford yet is greyed out and not clickable;
+      * recipes with no matching ingredient at all are hidden from the list.
 
-    Dropping an item onto another one fuses them:
-      * identical items merge their stack counts;
-      * different items are checked against src/data/crafting.lua recipes.
-
+    Clicking a craftable row consumes the ingredients and adds the result.
     Opened with the crafting key (c), closed with c or escape.
 ]]
 
@@ -34,19 +31,21 @@ local MAX_SLOT_SIZE = 44
 local SCREEN_MARGIN = 12
 local CANVAS_GAP = 12
 local CANVAS_MIN_WIDTH = 180
+local RECIPE_ROW_HEIGHT = 54
+local RECIPE_ROW_GAP = 6
+local LIST_PADDING = 8
 
 --- Whether the crafting panel is currently shown.
 crafting_ui.is_open = false
 
---- Items placed in the 2D crafting area: { name, number, x, y }.
+--- Kept for API compatibility; crafting no longer uses a 2D item canvas.
 crafting_ui.items = {}
 
--- Last drawn layout, reused for hit-testing.
-local layout = nil
+--- First visible recipe row (used when the list overflows).
+crafting_ui.scroll = 0
 
--- Active drag. source is "inventory" or "canvas"; index is the source slot or
--- crafting item index; offset is the grab point relative to a canvas item.
-local drag = nil
+--- Last drawn layout, reused for hit-testing and tests.
+crafting_ui.layout = nil
 
 --- Plays the UI click sound when available.
 local function play_click()
@@ -56,47 +55,110 @@ local function play_click()
     end
 end
 
---- Merges two stack counts (-1 means infinite).
----@param a number|nil
----@param b number|nil
----@return number
-local function merged_count(a, b)
-    if a == nil then return b or 1 end
-    if b == nil then return a end
-    if a < 0 or b < 0 then return -1 end
-    return a + b
-end
-
---- Creates a canvas item.
+--- Sums how many of an item the inventory holds (-1 means infinite).
 ---@param name string item key
----@param number number|nil stack count
----@param x number canvas x
----@param y number canvas y
----@return table
-local function canvas_item(name, number, x, y)
-    return { name = name, number = number, x = x, y = y }
-end
-
---- Creates an inventory item (without canvas coordinates).
----@param name string item key
----@param number number|nil stack count
----@return table
-local function inventory_item(name, number)
-    return { name = name, number = number }
-end
-
---- Current pointer position (fresh from LÖVE, falling back to cached mouse).
----@return number x
----@return number y
-local function pointer_position()
-    if love.mouse and love.mouse.getPosition then
-        local x, y = love.mouse.getPosition()
-        return x, y
+---@return number count -1 when an infinite stack is present
+local function item_count(name)
+    local total = 0
+    for _, slot in ipairs(inventory.list) do
+        if slot and slot.name == name then
+            local number = slot.number
+            if number == nil then number = 1 end
+            if number < 0 then return -1 end
+            total = total + number
+        end
     end
-    return screen.mouse.x, screen.mouse.y
+    return total
 end
 
---- Computes the responsive panel/grid/canvas geometry.
+--- Removes `count` units of an item from the inventory.
+--- Infinite stacks (-1) are left unchanged.
+---@param name string item key
+---@param count number amount to remove
+---@return boolean removed
+local function remove_item(name, count)
+    local remaining = count
+    for index, slot in ipairs(inventory.list) do
+        if slot and slot.name == name then
+            local number = slot.number
+            if number == nil then number = 1 end
+            if number < 0 then
+                -- Infinite stack satisfies the whole requirement.
+                return true
+            end
+            local take = math.min(number, remaining)
+            remaining = remaining - take
+            number = number - take
+            if number <= 0 then
+                inventory.list[index] = {}
+            else
+                slot.number = number
+            end
+            if remaining <= 0 then return true end
+        end
+    end
+    return remaining <= 0
+end
+
+--- Computes the availability of one recipe against the current inventory.
+---@param recipe table
+---@return table state { can_craft, have_any, missing }
+function crafting_ui.recipe_state(recipe)
+    local state = { can_craft = true, have_any = false, missing = {} }
+    for _, ingredient in ipairs(crafting.ingredients(recipe)) do
+        local have = item_count(ingredient.name)
+        if have ~= 0 then state.have_any = true end
+        if have < 0 or have >= ingredient.count then
+            -- Enough (or infinite).
+        else
+            state.can_craft = false
+            state.missing[#state.missing + 1] = {
+                name = ingredient.name,
+                need = ingredient.count,
+                have = have,
+            }
+        end
+    end
+    return state
+end
+
+--- Returns true when the recipe can be crafted right now.
+---@param recipe table
+---@return boolean
+function crafting_ui.can_craft(recipe)
+    return crafting_ui.recipe_state(recipe).can_craft
+end
+
+--- Returns the recipes currently shown in the list (at least one ingredient).
+---@return { recipe: table, state: table }[]
+function crafting_ui.visible_recipes()
+    local result = {}
+    for _, recipe in ipairs(crafting.list) do
+        local state = crafting_ui.recipe_state(recipe)
+        if state.have_any then
+            result[#result + 1] = { recipe = recipe, state = state }
+        end
+    end
+    return result
+end
+
+--- Crafts one batch of `recipe` if the inventory has every ingredient.
+---@param recipe table
+---@return boolean crafted
+function crafting_ui.craft(recipe)
+    if not recipe then return false end
+    local state = crafting_ui.recipe_state(recipe)
+    if not state.can_craft then return false end
+
+    for _, ingredient in ipairs(crafting.ingredients(recipe)) do
+        remove_item(ingredient.name, ingredient.count)
+    end
+    inventory.add(recipe.result, recipe.count or 1)
+    play_click()
+    return true
+end
+
+--- Computes the responsive panel/grid/list geometry.
 ---@return table geometry
 local function panel_geometry()
     local outer_w = screen.width - SCREEN_MARGIN * 2
@@ -112,25 +174,27 @@ local function panel_geometry()
 
     local grid_w = COLUMNS * slot_size + (COLUMNS - 1) * SLOT_GAP
     local grid_h = ROWS * slot_size + (ROWS - 1) * SLOT_GAP
-    local canvas_w = math.max(CANVAS_MIN_WIDTH,
+    local list_w = math.max(CANVAS_MIN_WIDTH,
         outer_w - PADDING * 2 - CANVAS_GAP - grid_w)
-    local canvas_h = grid_h
-    local panel_w = PADDING * 2 + grid_w + CANVAS_GAP + canvas_w
+    local list_h = grid_h
+    local panel_w = PADDING * 2 + grid_w + CANVAS_GAP + list_w
     local panel_h = TITLE_HEIGHT + grid_h + LABEL_HEIGHT + PADDING * 2
     local panel_x = math.floor(screen.width / 2 - panel_w / 2)
     local panel_y = math.floor(screen.height / 2 - panel_h / 2)
 
     local grid_x = panel_x + PADDING
     local grid_y = panel_y + TITLE_HEIGHT + PADDING
-    local canvas_x = grid_x + grid_w + CANVAS_GAP
-    local canvas_y = grid_y
+    local list_x = grid_x + grid_w + CANVAS_GAP
+    local list_y = grid_y
 
     return {
         slot_size = slot_size,
         item_size = math.max(16, math.floor(slot_size * 0.9)),
         panel = { x = panel_x, y = panel_y, w = panel_w, h = panel_h },
         grid = { x = grid_x, y = grid_y, w = grid_w, h = grid_h },
-        canvas = { x = canvas_x, y = canvas_y, w = canvas_w, h = canvas_h },
+        list = { x = list_x, y = list_y, w = list_w, h = list_h },
+        -- Kept as an alias for older code/tests reading layout.canvas.
+        canvas = { x = list_x, y = list_y, w = list_w, h = list_h },
     }
 end
 
@@ -139,6 +203,7 @@ end
 ---@param y number
 ---@return number|nil
 local function slot_at(x, y)
+    local layout = crafting_ui.layout
     if not layout or not layout.slots then return nil end
     for index, rect in pairs(layout.slots) do
         if x >= rect.x and x <= rect.x + rect.w
@@ -149,55 +214,15 @@ local function slot_at(x, y)
     return nil
 end
 
---- True when a screen position is inside the 2D crafting area.
----@param x number
----@param y number
----@return boolean
-local function in_canvas(x, y)
-    if not layout or not layout.canvas then return false end
-    local c = layout.canvas
-    return x >= c.x and x <= c.x + c.w and y >= c.y and y <= c.y + c.h
-end
-
---- Returns the topmost crafting item under a screen position, or nil.
----@param x number
----@param y number
----@return number|nil
-local function canvas_item_at(x, y)
-    if not layout or not layout.canvas or not in_canvas(x, y) then return nil end
-    local half = layout.item_size / 2 + 4
-    for index = #crafting_ui.items, 1, -1 do
-        local item = crafting_ui.items[index]
-        if math.abs(x - item.x) <= half and math.abs(y - item.y) <= half then
-            return index
-        end
-    end
-    return nil
-end
-
---- Clamps a canvas item centre inside the 2D area.
----@param x number
----@param y number
----@return number x
----@return number y
-local function clamp_canvas_position(x, y)
-    if not layout or not layout.canvas then return x, y end
-    local c = layout.canvas
-    local half = layout.item_size / 2 + 4
-    return math.max(c.x + half, math.min(c.x + c.w - half, x)),
-        math.max(c.y + half, math.min(c.y + c.h - half, y))
-end
-
 --- Opens the crafting panel.
 function crafting_ui.show()
     crafting_ui.is_open = true
-    drag = nil
+    crafting_ui.scroll = 0
 end
 
---- Closes the crafting panel. Items already on the table stay there.
+--- Closes the crafting panel.
 function crafting_ui.hide()
     crafting_ui.is_open = false
-    drag = nil
 end
 
 --- Toggles the crafting panel open/closed.
@@ -209,137 +234,23 @@ function crafting_ui.toggle()
     end
 end
 
---- Removes every item from the crafting area (keeps the inventory untouched).
+--- Clears transient crafting state (kept for API compatibility).
 function crafting_ui.clear()
     crafting_ui.items = {}
-    drag = nil
+    crafting_ui.scroll = 0
 end
 
---- Returns the item currently being dragged, from either source.
----@return table|nil
-local function dragged_item()
-    if not drag then return nil end
-    if drag.source == "inventory" then
-        return inventory.list[drag.index]
-    end
-    return crafting_ui.items[drag.index]
-end
-
---- Drops the currently dragged item at a screen position.
----@param x number
----@param y number
-local function finish_drag(x, y)
-    if not drag then return end
-    local d = drag
-    drag = nil
-
-    local slot = slot_at(x, y)
-    local target_index = canvas_item_at(x, y)
-    local on_canvas = in_canvas(x, y)
-    local item_size = layout and layout.item_size or 32
-
-    if d.source == "inventory" then
-        local source = inventory.list[d.index]
-        if not (source and source.name) then return end
-
-        -- Drop back onto the inventory grid: move or swap slots.
-        if slot then
-            if slot == d.index then return end
-            local other = inventory.list[slot] or {}
-            inventory.list[slot] = source
-            inventory.list[d.index] = other
-            if inventory.selected == d.index then
-                inventory.selected = slot
-            end
-            play_click()
-            return
-        end
-
-        if not on_canvas then return end
-
-        local px, py = clamp_canvas_position(x, y)
-        local target = target_index and crafting_ui.items[target_index]
-
-        if target and target.name == source.name then
-            target.number = merged_count(target.number, source.number)
-            inventory.list[d.index] = {}
-            play_click()
-            return
-        end
-
-        if target then
-            local recipe = crafting.find(source.name, target.name)
-            if recipe then
-                target.name = recipe.result
-                target.number = recipe.count or 1
-                inventory.list[d.index] = {}
-                play_click()
-                return
-            end
-            -- No recipe: place the item beside the target instead of exactly
-            -- on top of it, so both remain visible.
-            px, py = clamp_canvas_position(px + item_size * 0.7, py + item_size * 0.35)
-        end
-
-        inventory.list[d.index] = {}
-        crafting_ui.items[#crafting_ui.items + 1] =
-            canvas_item(source.name, source.number, px, py)
-        play_click()
-        return
-    end
-
-    if d.source == "canvas" then
-        local item = crafting_ui.items[d.index]
-        if not item then return end
-
-        -- Drop onto the inventory grid: move it back, swapping if occupied.
-        if slot then
-            local other = inventory.list[slot]
-            inventory.list[slot] = inventory_item(item.name, item.number)
-            if other and other.name then
-                crafting_ui.items[d.index] =
-                    canvas_item(other.name, other.number, item.x, item.y)
-            else
-                table.remove(crafting_ui.items, d.index)
-            end
-            play_click()
-            return
-        end
-
-        if not on_canvas then return end
-
-        local px, py = clamp_canvas_position(x - (d.offset_x or 0), y - (d.offset_y or 0))
-
-        if target_index and target_index ~= d.index then
-            local target = crafting_ui.items[target_index]
-            if target and target.name == item.name then
-                target.number = merged_count(target.number, item.number)
-                table.remove(crafting_ui.items, d.index)
-                play_click()
-                return
-            end
-
-            if target then
-                local recipe = crafting.find(item.name, target.name)
-                if recipe then
-                    local result = canvas_item(recipe.result, recipe.count or 1,
-                        target.x, target.y)
-                    -- Remove the higher index first so the other index stays valid.
-                    local a, b = d.index, target_index
-                    if a < b then a, b = b, a end
-                    table.remove(crafting_ui.items, a)
-                    table.remove(crafting_ui.items, b)
-                    crafting_ui.items[#crafting_ui.items + 1] = result
-                    play_click()
-                    return
-                end
-                -- No recipe: keep both items visible by nudging the moved one.
-                px, py = clamp_canvas_position(px + item_size * 0.7, py + item_size * 0.35)
-            end
-        end
-
-        item.x, item.y = px, py
-        play_click()
+--- Scrolls the recipe list (wheel up/down).
+---@param y number wheel delta
+function crafting_ui.wheelmoved(y)
+    if not crafting_ui.is_open then return end
+    local layout = crafting_ui.layout
+    if not layout then return end
+    local max_scroll = layout.max_scroll or 0
+    if y < 0 then
+        crafting_ui.scroll = math.min(max_scroll, crafting_ui.scroll + 1)
+    elseif y > 0 then
+        crafting_ui.scroll = math.max(0, crafting_ui.scroll - 1)
     end
 end
 
@@ -352,27 +263,17 @@ function crafting_ui.mousepressed(x, y, button)
     if not crafting_ui.is_open then return false end
     if button ~= 1 then return true end
 
-    local slot = slot_at(x, y)
-    if slot then
-        local item = inventory.list[slot]
-        if item and item.name then
-            drag = { source = "inventory", index = slot }
-            play_click()
+    local layout = crafting_ui.layout
+    if layout and layout.rows then
+        for _, row in ipairs(layout.rows) do
+            if x >= row.x and x <= row.x + row.w
+                and y >= row.y and y <= row.y + row.h then
+                if row.state.can_craft then
+                    crafting_ui.craft(row.recipe)
+                end
+                return true
+            end
         end
-        return true
-    end
-
-    local index = canvas_item_at(x, y)
-    if index then
-        local item = crafting_ui.items[index]
-        drag = {
-            source = "canvas",
-            index = index,
-            offset_x = x - item.x,
-            offset_y = y - item.y,
-        }
-        play_click()
-        return true
     end
 
     if layout then
@@ -384,31 +285,15 @@ function crafting_ui.mousepressed(x, y, button)
     return true
 end
 
---- Drops the dragged item when the left mouse button is released.
----@param x number
----@param y number
----@param button number
+--- Mouse release: crafting is click-based, nothing to drop.
 ---@return boolean consumed
 function crafting_ui.mousereleased(x, y, button)
     if not crafting_ui.is_open then return false end
-    if button == 1 and drag then
-        finish_drag(x, y)
-    end
     return true
 end
 
---- Polls mouse state while dragging, as the GUI layer can replace LÖVE's
---- mouse-released callback.
----@param dt number seconds since the previous frame (unused)
+--- Per-frame update (crafting list is static; kept for HUD compatibility).
 function crafting_ui.update(dt)
-    if not crafting_ui.is_open then
-        drag = nil
-        return
-    end
-    if drag and love.mouse and love.mouse.isDown and not love.mouse.isDown(1) then
-        local x, y = pointer_position()
-        finish_drag(x, y)
-    end
 end
 
 --- Returns the display name for an item key.
@@ -426,10 +311,16 @@ end
 ---@param size number target icon size
 ---@param alpha number|nil opacity
 ---@param number number|nil stack count
-local function draw_item(def, x, y, size, alpha, number)
+---@param tint table|nil optional { r, g, b } tint colour
+local function draw_item(def, x, y, size, alpha, number, tint)
     if def and def.texture then
         local s = assets.scale(def.texture, size)
-        love.graphics.setColor(1, 1, 1, alpha or 1)
+        local a = alpha or 1
+        if tint then
+            love.graphics.setColor(tint[1], tint[2], tint[3], a)
+        else
+            love.graphics.setColor(1, 1, 1, a)
+        end
         love.graphics.draw(def.texture, x, y, 0, s, s,
             def.texture:getWidth() / 2, def.texture:getHeight() / 2)
         love.graphics.setColor(1, 1, 1, 1)
@@ -443,7 +334,12 @@ local function draw_item(def, x, y, size, alpha, number)
     end
     if label then
         local font = love.graphics.getFont()
-        love.graphics.setColor(1, 1, 1, alpha or 1)
+        local a = alpha or 1
+        if tint then
+            love.graphics.setColor(tint[1], tint[2], tint[3], a)
+        else
+            love.graphics.setColor(1, 1, 1, a)
+        end
         love.graphics.print(label,
             x + size / 2 - font:getWidth(label),
             y + size / 2 - font:getHeight())
@@ -459,7 +355,7 @@ function crafting_ui.draw()
     local slot_size = g.slot_size
     local item_size = g.item_size
     local panel = g.panel
-    local canvas = g.canvas
+    local list_rect = g.list
 
     -- Dim the world behind the panel.
     love.graphics.setColor(0, 0, 0, 0.6)
@@ -475,32 +371,18 @@ function crafting_ui.draw()
     -- Section titles.
     love.graphics.setColor(1, 1, 1)
     ui.print_centered("Inventory", g.grid.x + g.grid.w / 2, panel.y + TITLE_HEIGHT / 2)
-    ui.print_centered("Crafting", canvas.x + canvas.w / 2, panel.y + TITLE_HEIGHT / 2)
+    ui.print_centered("Crafting", list_rect.x + list_rect.w / 2, panel.y + TITLE_HEIGHT / 2)
 
-    -- 2D crafting area.
+    -- Recipe list background.
     love.graphics.setColor(0.08, 0.08, 0.10, 0.95)
-    love.graphics.rectangle("fill", canvas.x, canvas.y, canvas.w, canvas.h, 6, 6)
+    love.graphics.rectangle("fill", list_rect.x, list_rect.y, list_rect.w, list_rect.h, 6, 6)
     love.graphics.setColor(0.35, 0.32, 0.28)
     love.graphics.setLineWidth(1)
-    love.graphics.rectangle("line", canvas.x, canvas.y, canvas.w, canvas.h, 6, 6)
-
-    -- Subtle grid inside the crafting area.
-    local step = math.max(16, item_size)
-    love.graphics.setColor(1, 1, 1, 0.05)
-    for gx = canvas.x + step, canvas.x + canvas.w - 1, step do
-        love.graphics.line(gx, canvas.y + 1, gx, canvas.y + canvas.h - 1)
-    end
-    for gy = canvas.y + step, canvas.y + canvas.h - 1, step do
-        love.graphics.line(canvas.x + 1, gy, canvas.x + canvas.w - 1, gy)
-    end
+    love.graphics.rectangle("line", list_rect.x, list_rect.y, list_rect.w, list_rect.h, 6, 6)
 
     local slots = {}
     local hovered_name
-    local dragged_inventory = drag and drag.source == "inventory" and drag.index
-    local dragged_canvas = drag and drag.source == "canvas" and drag.index
-    local dragged_name
-    local current_drag_item = dragged_item()
-    if current_drag_item then dragged_name = current_drag_item.name end
+    local hovered_recipe
 
     -- Inventory grid on the left.
     for row = 1, ROWS do
@@ -515,7 +397,6 @@ function crafting_ui.draw()
             local hovered = screen.mouse.x >= sx and screen.mouse.x <= sx + slot_size
                 and screen.mouse.y >= sy and screen.mouse.y <= sy + slot_size
             local selected = index == inventory.selected
-            local dimmed = dragged_inventory == index
 
             local shade = index <= 10 and 0.24 or 0.19
             love.graphics.setColor(shade, shade * 0.9, shade * 0.75, 1)
@@ -535,7 +416,7 @@ function crafting_ui.draw()
 
             if item and item.name and def then
                 draw_item(def, sx + slot_size / 2, sy + slot_size / 2,
-                    slot_size - 6, dimmed and 0.3 or 1, item.number)
+                    slot_size - 6, 1, item.number)
             end
             if hovered and item and item.name then
                 hovered_name = def and def.name or item.name
@@ -543,83 +424,134 @@ function crafting_ui.draw()
         end
     end
 
-    -- Items placed in the 2D area.
-    for index, item in ipairs(crafting_ui.items) do
-        local def = items[item.name]
-        local half = item_size / 2 + 4
-        local hovered = screen.mouse.x >= item.x - half and screen.mouse.x <= item.x + half
-            and screen.mouse.y >= item.y - half and screen.mouse.y <= item.y + half
-        local dimmed = dragged_canvas == index
-        local is_target = drag and not dimmed and hovered
+    -- Recipe list on the right.
+    local entries = crafting_ui.visible_recipes()
+    local inner_h = list_rect.h - LIST_PADDING * 2
+    local max_visible = math.max(1,
+        math.floor((inner_h + RECIPE_ROW_GAP) / (RECIPE_ROW_HEIGHT + RECIPE_ROW_GAP)))
+    local max_scroll = math.max(0, #entries - max_visible)
+    crafting_ui.scroll = math.max(0, math.min(max_scroll, crafting_ui.scroll))
 
-        love.graphics.setColor(0.18, 0.15, 0.12, dimmed and 0.4 or 0.95)
-        love.graphics.rectangle("fill", item.x - half, item.y - half,
-            half * 2, half * 2, 6, 6)
+    local rows = {}
+    local row_w = list_rect.w - LIST_PADDING * 2
+    local first = crafting_ui.scroll + 1
+    local last = math.min(#entries, crafting_ui.scroll + max_visible)
 
-        if is_target then
-            local can_fuse = dragged_name and (dragged_name == item.name
-                or crafting.find(dragged_name, item.name))
-            love.graphics.setColor(can_fuse and 1 or 1, can_fuse and 0.9 or 1,
-                can_fuse and 0.2 or 1)
-            love.graphics.setLineWidth(3)
+    for index = first, last do
+        local entry = entries[index]
+        local recipe = entry.recipe
+        local state = entry.state
+        local slot_index = index - first
+        local row_x = list_rect.x + LIST_PADDING
+        local row_y = list_rect.y + LIST_PADDING
+            + slot_index * (RECIPE_ROW_HEIGHT + RECIPE_ROW_GAP)
+        local row = {
+            x = row_x, y = row_y, w = row_w, h = RECIPE_ROW_HEIGHT,
+            recipe = recipe, state = state,
+        }
+        rows[#rows + 1] = row
+
+        local hovered = screen.mouse.x >= row.x and screen.mouse.x <= row.x + row.w
+            and screen.mouse.y >= row.y and screen.mouse.y <= row.y + row.h
+        local alpha = state.can_craft and 1 or 0.42
+
+        -- Row background: normal when craftable, greyed when missing items.
+        if state.can_craft then
+            love.graphics.setColor(0.22, 0.19, 0.15, 0.98)
         else
-            love.graphics.setColor(0.45, 0.38, 0.28)
+            love.graphics.setColor(0.14, 0.14, 0.15, 0.95)
+        end
+        love.graphics.rectangle("fill", row.x, row.y, row.w, row.h, 6, 6)
+
+        if hovered then
+            if state.can_craft then
+                love.graphics.setColor(1, 0.9, 0.2)
+            else
+                love.graphics.setColor(0.55, 0.55, 0.55)
+            end
+            love.graphics.setLineWidth(2)
+        else
+            love.graphics.setColor(0.42, 0.36, 0.28)
             love.graphics.setLineWidth(1)
         end
-        love.graphics.rectangle("line", item.x - half, item.y - half,
-            half * 2, half * 2, 6, 6)
+        love.graphics.rectangle("line", row.x, row.y, row.w, row.h, 6, 6)
 
-        if def then
-            draw_item(def, item.x, item.y, item_size, dimmed and 0.3 or 1, item.number)
+        -- Result icon and label.
+        local result_def = items[recipe.result]
+        local result_tint = state.can_craft and nil or { 0.72, 0.72, 0.72 }
+        draw_item(result_def, row.x + 22, row.y + row.h / 2, 28, alpha,
+            recipe.count or 1, result_tint)
+
+        local font = love.graphics.getFont()
+        local label = display_name(recipe.result)
+        if state.can_craft then
+            love.graphics.setColor(1, 1, 1, 1)
+        else
+            love.graphics.setColor(0.58, 0.58, 0.58, 1)
         end
+        love.graphics.print(label, row.x + 42,
+            row.y + row.h / 2 - font:getHeight() / 2)
+
+        -- Ingredient icons aligned to the right edge of the row.
+        local ingredients = crafting.ingredients(recipe)
+        local ing_spacing = 26
+        local ing_start = row.x + row.w - 12 - (#ingredients - 1) * ing_spacing
+        for ing_index, ingredient in ipairs(ingredients) do
+            local ix = ing_start + (ing_index - 1) * ing_spacing
+            local missing
+            for _, miss in ipairs(state.missing) do
+                if miss.name == ingredient.name then missing = miss; break end
+            end
+            local ing_alpha = missing and 0.32 or alpha
+            local ing_tint = missing and { 0.75, 0.75, 0.75 } or nil
+            draw_item(items[ingredient.name], ix, row.y + row.h / 2 - 4,
+                20, ing_alpha, ingredient.count, ing_tint)
+        end
+
         if hovered then
-            if is_target and dragged_name then
-                if dragged_name == item.name then
-                    hovered_name = display_name(item.name) .. " (merge)"
-                else
-                    local recipe = crafting.find(dragged_name, item.name)
-                    if recipe then
-                        hovered_name = display_name(dragged_name) .. " + "
-                            .. display_name(item.name) .. " = "
-                            .. display_name(recipe.result)
-                    else
-                        hovered_name = display_name(item.name)
-                    end
-                end
-            else
-                hovered_name = display_name(item.name)
+            hovered_recipe = entry
+            if state.can_craft then
+                hovered_name = nil
             end
         end
     end
 
-    -- Dragged item follows the cursor.
-    if drag then
-        local item = dragged_item()
-        local def = item and item.name and items[item.name]
-        if item and item.name and def then
-            local gx = screen.mouse.x - (drag.offset_x or 0)
-            local gy = screen.mouse.y - (drag.offset_y or 0)
-            draw_item(def, gx, gy, item_size, 0.9, item.number)
-            hovered_name = hovered_name or def.name or item.name
+    -- Footer: hovered details, otherwise a short hint.
+    local footer_y = panel.y + panel.h - LABEL_HEIGHT / 2 - PADDING / 2
+    love.graphics.setColor(1, 1, 1)
+    if hovered_recipe then
+        local recipe = hovered_recipe.recipe
+        local parts = {}
+        for _, ingredient in ipairs(crafting.ingredients(recipe)) do
+            parts[#parts + 1] = display_name(ingredient.name) .. " x" .. ingredient.count
         end
-    end
-
-    -- Footer: hovered item name, otherwise a short hint.
-    love.graphics.setColor(1, 1, 1)
-    if hovered_name then
-        ui.print_centered(hovered_name, panel.x + panel.w / 2,
-            panel.y + panel.h - LABEL_HEIGHT / 2 - PADDING / 2)
+        local text = display_name(recipe.result)
+            .. "  <-  " .. table.concat(parts, " + ")
+        if not hovered_recipe.state.can_craft then
+            local missing_parts = {}
+            for _, miss in ipairs(hovered_recipe.state.missing) do
+                missing_parts[#missing_parts + 1] = display_name(miss.name)
+                    .. " (" .. miss.have .. "/" .. miss.need .. ")"
+            end
+            text = text .. "   Missing: " .. table.concat(missing_parts, ", ")
+        end
+        ui.print_centered(text, panel.x + panel.w / 2, footer_y)
+    elseif hovered_name then
+        ui.print_centered(hovered_name, panel.x + panel.w / 2, footer_y)
+    elseif #entries == 0 then
+        ui.print_centered("No recipes available with your current items.",
+            panel.x + panel.w / 2, footer_y)
     else
-        ui.print_centered("Drag items here. Drop one on another to fuse.",
-            panel.x + panel.w / 2,
-            panel.y + panel.h - LABEL_HEIGHT / 2 - PADDING / 2)
+        ui.print_centered("Click a recipe to craft.",
+            panel.x + panel.w / 2, footer_y)
     end
 
-    layout = g
-    layout.slots = slots
-
-    love.graphics.setLineWidth(1)
     love.graphics.setColor(1, 1, 1)
+    local layout = g
+    layout.slots = slots
+    layout.rows = rows
+    layout.max_scroll = max_scroll
+    crafting_ui.layout = layout
 end
 
 return crafting_ui

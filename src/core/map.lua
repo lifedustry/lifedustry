@@ -7,8 +7,8 @@
       * map.world / map.rotation           — ground blocks ("block" layer)
       * map.props / map.prop_rotation      — decorations ("prop" layer)
     Props never replace the block underneath. They are drawn after the ground
-    in two passes: ground props (bush) below entities, and overhead props
-    (tree crowns, prop.above_player) after the player and mobs.
+    in two passes: ground props (bush, rock, pebble) below entities, and
+    overhead props (tree crowns, prop.above_player) after the player and mobs.
 ]]
 
 local blocks = require("src.data.blocks")
@@ -46,6 +46,9 @@ map.prop_hp = {}
 map.place_rotation = 0
 map.network_client = nil
 
+-- Tiles awaiting a server pickup acknowledgement (online mode).
+local pending_pickups = {}
+
 function map.reset(seed)
     map.world = {}
     map.rotation = {}
@@ -53,6 +56,7 @@ function map.reset(seed)
     map.prop_rotation = {}
     map.prop_hp = {}
     map.seed = tonumber(seed)
+    pending_pickups = {}
 end
 
 --- Writes a block into the layer declared by its definition (or `layer`).
@@ -91,6 +95,33 @@ function map.clear_prop(ix, iy)
     map.props[key] = false
     map.prop_rotation[key] = 0
     map.prop_hp[key] = nil
+    pending_pickups[key] = nil
+    return true
+end
+
+--- Collects a hand-pickable prop (e.g. a pebble) from a tile.
+--- Online, the server validates the pickup, removes the prop and grants the
+--- item; offline, the item is added locally right away.
+---@param ix number tile x
+---@param iy number tile y
+---@return boolean requested true when a pickup was performed or requested
+function map.pickup_prop(ix, iy)
+    ix, iy = math.floor(ix), math.floor(iy)
+    local key = ix .. "," .. iy
+    local name = map.props[key]
+    local def = name and blocks[name]
+    if not def or not def.pickup then return false end
+
+    local net = map.network_client
+    if net and net.host and net.request_pickup_prop then
+        if pending_pickups[key] then return false end
+        pending_pickups[key] = true
+        net.request_pickup_prop(ix, iy)
+        return true
+    end
+
+    require("engine.inventory").add(def.pickup, 1)
+    map.clear_prop(ix, iy)
     return true
 end
 
@@ -263,6 +294,21 @@ function map.update(camera_x, camera_y, dt)
     if not mobs.network_client then
         for _, mob in ipairs(mobs.list) do
             apply_block(mob)
+        end
+    end
+
+    -- Hand pickup: walking over a pebble collects it (no tool needed).
+    local player_ix = math.floor(player.x / TileSize)
+    local player_iy = math.floor(player.y / TileSize)
+    local player_key = player_ix .. "," .. player_iy
+    local prop_name = map.props[player_key]
+    local prop_def = prop_name and blocks[prop_name]
+    if prop_def and prop_def.pickup then
+        local center_x = player_ix * TileSize + TileSize / 2
+        local center_y = player_iy * TileSize + TileSize / 2
+        local dx, dy = player.x - center_x, player.y - center_y
+        if dx * dx + dy * dy <= 40 * 40 then
+            map.pickup_prop(player_ix, player_iy)
         end
     end
 end

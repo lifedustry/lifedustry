@@ -147,7 +147,8 @@ function command.list.opentolan()
         return
     end
     if server.is_lan then
-        command.notify(string.format("Already open to LAN on port %d", server.port or 0))
+        command.notify(string.format("Already open to LAN on %s:%d",
+            server.local_ip or "127.0.0.1", server.port or 0))
         return
     end
 
@@ -164,8 +165,8 @@ function command.list.opentolan()
         return
     end
     command.notify(string.format(
-        "Open to LAN on port %d - other players join with <your-ip>:%d",
-        result, result))
+        "Open to LAN on %s:%d",
+        server.local_ip or "127.0.0.1", result))
 end
 command.list.openlan = command.list.opentolan
 

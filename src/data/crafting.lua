@@ -1,18 +1,22 @@
 --[[
-    crafting.lua — crafting recipes for the 2D crafting table.
+    crafting.lua — crafting recipes shown in the recipe-list crafting menu.
 
     Each recipe combines two different item keys (order does not matter) into
-    one result item. Identical items do not need recipes: dropping one on the
-    other simply merges their stack counts in src/ui/hud/crafting_ui.lua.
+    one result item. Identical items cannot be combined directly.
 
     Add a recipe with:
         crafting.add("item_a", "item_b", "result_item", count)
+    Optional input amounts:
+        crafting.add("item_a", "item_b", "result_item", count, amount_a, amount_b)
 ]]
 
 local crafting = {}
 
 --- Recipe table, keyed by the alphabetically sorted "a+b" pair.
 crafting.recipes = {}
+
+--- Ordered list of recipes for the crafting menu.
+crafting.list = {}
 
 --- Builds the lookup key for an item pair.
 ---@param a string
@@ -26,14 +30,33 @@ end
 --- Registers a recipe between two different items.
 ---@param a string first item key
 ---@param b string second item key
----@param result string result item key
+---@param result string item key
 ---@param count number|nil result stack size (default 1)
-function crafting.add(a, b, result, count)
-    crafting.recipes[recipe_key(a, b)] = {
+---@param amount_a number|nil required amount of item a (default 1)
+---@param amount_b number|nil required amount of item b (default 1)
+---@return table recipe
+function crafting.add(a, b, result, count, amount_a, amount_b)
+    local recipe = {
         inputs = { a, b },
+        input_counts = { amount_a or 1, amount_b or 1 },
         result = result,
         count = count or 1,
     }
+    crafting.recipes[recipe_key(a, b)] = recipe
+    crafting.list[#crafting.list + 1] = recipe
+    return recipe
+end
+
+--- Returns the required ingredients of a recipe as { name, count } entries.
+---@param recipe table
+---@return { name: string, count: number }[]
+function crafting.ingredients(recipe)
+    local result = {}
+    local counts = recipe.input_counts or {}
+    for index, name in ipairs(recipe.inputs or {}) do
+        result[#result + 1] = { name = name, count = counts[index] or 1 }
+    end
+    return result
 end
 
 --- Returns the recipe for two items, or nil when they cannot be fused.
