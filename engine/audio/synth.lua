@@ -1,18 +1,29 @@
 --[[
-    synth.lua — small software wavetable synthesizer for MIDI songs.
+    synth.lua — software MIDI synthesizer for MIDI songs.
 
     Takes the note list produced by engine/audio/midi.lua and renders it into
     stereo floating-point buffers, then converts those buffers to a LÖVE
-    SoundData. Instruments are selected from the General MIDI program number
-    and generated from additive harmonics, with ADSR envelopes, light detune
-    for ensemble sounds and synthesized percussion on channel 10.
+    SoundData. The primary renderer plays samples from the bundled SF3
+    soundfont (engine/audio/soundfont.lua), honoring its presets, key/velocity
+    zones, tuning, loop points, ADSR envelopes, pan and attenuation.
+
+    A small built-in wavetable synthesizer remains as a fallback for
+    environments where LÖVE's Ogg decoder is unavailable.
 ]]
+
+local soundfont = require("engine.audio.soundfont")
 
 local synth = {}
 
 local DEFAULT_SAMPLE_RATE = 22050
 local WAVE_SIZE = 2048
 local SINE_SIZE = 4096
+
+local function clamp(value, low, high)
+    if value < low then return low end
+    if value > high then return high end
+    return value
+end
 
 -- Shared sine lookup table for building band-limited waveforms.
 local SINE = {}
@@ -88,6 +99,8 @@ local PRESETS = {
 
 synth.presets = PRESETS
 synth.default_sample_rate = DEFAULT_SAMPLE_RATE
+synth.soundfont_path = "assets/audios/music/voice-crystal.sf3"
+local soundfont_cache = {}
 
 --- Maps a GM program number to a preset name.
 ---@param program integer 0-based General MIDI program
@@ -388,7 +401,7 @@ end
 ---@param song table result of engine.audio.midi.load()
 ---@param options table|nil { sample_rate = number }
 ---@return table rendered { rate, length, left, right, duration, peak }
-function synth.render(song, options)
+function render_wavetable(song, options)
     options = options or {}
     local rate = options.sample_rate or DEFAULT_SAMPLE_RATE
 
@@ -474,6 +487,324 @@ function synth.to_sound_data(rendered)
         sound_data:setSample(i, 2, right[i])
     end
     return sound_data
+end
+
+--- Returns (and caches) the SF3 soundfont used by the MIDI renderer.
+local function get_soundfont(options)
+    if options and options.soundfont == false then return nil end
+    local custom = options and options.soundfont
+    if type(custom) == "table" then return custom end
+
+    local path = custom or synth.soundfont_path
+    if not path or not soundfont.runtime_available() then return nil end
+
+    local cached = soundfont_cache[path]
+    if cached ~= nil then
+        if cached == false then return nil end
+        return cached
+    end
+
+    local ok, result = pcall(soundfont.load, path)
+    if not ok then
+        print("synth: cannot load soundfont " .. tostring(path) .. ": " .. tostring(result))
+        soundfont_cache[path] = false
+        return nil
+    end
+    soundfont_cache[path] = result
+    return result
+end
+
+--- Renders one note zone using a decoded soundfont sample.
+---@return integer|nil next_output_index
+local function render_sf_zone(left, right, start_out, note, zone, pcm, rate,
+        velocity_amp, note_pan, ensure)
+    local sample = zone.sample
+    local frames = pcm.frames
+    local data = pcm.data
+    local scale = pcm.scale
+
+    local start_frame = math.floor(zone.startOffset or 0)
+    if start_frame < 0 then start_frame = 0 end
+    if start_frame >= frames then return nil end
+
+    local end_frame = frames + math.floor(zone.endOffset or 0)
+    if end_frame > frames then end_frame = frames end
+    if end_frame <= start_frame then return nil end
+
+    local loop_start = math.floor(sample.loopStart + (zone.loopStartOffset or 0))
+    local loop_end = math.floor(sample.loopEnd + (zone.loopEndOffset or 0))
+    if loop_start < start_frame then loop_start = start_frame end
+    if loop_end > end_frame then loop_end = end_frame end
+    local loop_len = loop_end - loop_start
+    local has_loop = (zone.sampleModes == 1 or zone.sampleModes == 3) and loop_len > 1
+
+    local cents = (note.pitch - zone.rootKey) * zone.scaleTuning
+        + zone.coarseTune * 100 + zone.fineTune + sample.pitchCorrection
+    local step = (sample.rate / rate) * 2 ^ (cents / 1200)
+    if step <= 0 then return nil end
+
+    local delay_n = math.floor(zone.delay * rate + 0.5)
+    if delay_n < 0 then delay_n = 0 end
+    local attack_n = math.floor(zone.attack * rate + 0.5)
+    if attack_n < 1 then attack_n = 1 end
+    local hold_n = math.floor(zone.hold * rate + 0.5)
+    if hold_n < 0 then hold_n = 0 end
+    local decay_tc = zone.decayTC + zone.keynumToDecay * (60 - note.pitch)
+    if decay_tc < -12000 then decay_tc = -12000
+    elseif decay_tc > 8000 then decay_tc = 8000 end
+    local decay_n = math.floor(2 ^ (decay_tc / 1200) * rate + 0.5)
+    if decay_n < 1 then decay_n = 1 end
+    local release_n = math.floor(zone.release * rate + 0.5)
+    if release_n < 1 then release_n = 1 end
+    local note_dur_n = math.floor((note.dur or 0) * rate + 0.5)
+    if note_dur_n < 1 then note_dur_n = 1 end
+
+    local sustain_amp = zone.sustainAmp
+    local decay_mul = 1
+    if sustain_amp < 1 then
+        decay_mul = sustain_amp ^ (1 / decay_n)
+    end
+    -- Fade by 80 dB over the release time, then stop.
+    local release_mul = math.exp(-9.210340371976184 / release_n)
+
+    local total_frames = note_dur_n + release_n + 1
+    if not has_loop then
+        local sample_frames = math.ceil((end_frame - start_frame) / step) + 2
+        if sample_frames < total_frames then total_frames = sample_frames end
+    end
+    if total_frames < 1 then return nil end
+    ensure(start_out + total_frames + 1)
+
+    local amp = velocity_amp * (note.volume or 1) * zone.attenuationGain
+    if amp <= 0 then return nil end
+    local pan = clamp((note_pan or 0) + (zone.pan or 0), -1, 1)
+    local angle = (pan + 1) * math.pi / 4
+    local gain_l = math.cos(angle) * amp
+    local gain_r = math.sin(angle) * amp
+
+    local pos = start_frame
+    local out = start_out
+    local frame = 0
+    local env = 0
+    local phase = 0 -- 0 delay, 1 attack, 2 hold, 3 decay
+    local phase_frame = 0
+    local releasing = false
+    local rel_frame = 0
+    local loop_always = has_loop and zone.sampleModes == 1
+    local loop_until_release = has_loop and zone.sampleModes == 3
+
+    while frame < total_frames do
+        if frame >= note_dur_n and not releasing then
+            releasing = true
+            rel_frame = 0
+        end
+
+        if releasing then
+            if rel_frame >= release_n then break end
+            if rel_frame > 0 then env = env * release_mul end
+            rel_frame = rel_frame + 1
+        else
+            if phase == 0 then
+                if phase_frame >= delay_n then
+                    phase = 1
+                    phase_frame = 0
+                else
+                    phase_frame = phase_frame + 1
+                    env = 0
+                end
+            end
+            if phase == 1 then
+                phase_frame = phase_frame + 1
+                if phase_frame >= attack_n then
+                    env = 1
+                    phase = 2
+                    phase_frame = 0
+                else
+                    env = phase_frame / attack_n
+                end
+            elseif phase == 2 then
+                if phase_frame >= hold_n then
+                    phase = 3
+                    phase_frame = 0
+                else
+                    phase_frame = phase_frame + 1
+                    env = 1
+                end
+            elseif phase == 3 then
+                env = env * decay_mul
+                if env < sustain_amp then env = sustain_amp end
+            end
+        end
+
+        local loop_now = loop_always or (loop_until_release and not releasing)
+        if loop_now then
+            if pos >= loop_end then
+                while pos >= loop_end do pos = pos - loop_len end
+            end
+        elseif pos >= end_frame then
+            break
+        end
+
+        local index = math.floor(pos)
+        local frac = pos - index
+        local next_index = index + 1
+        if loop_now then
+            if next_index >= loop_end then next_index = loop_start end
+        elseif next_index >= end_frame then
+            next_index = end_frame - 1
+        end
+
+        local s0 = data[index]
+        local s1 = data[next_index]
+        local wave = (s0 + (s1 - s0) * frac) * scale
+        local value = wave * env
+        left[out] = left[out] + value * gain_l
+        right[out] = right[out] + value * gain_r
+
+        out = out + 1
+        frame = frame + 1
+        pos = pos + step
+    end
+
+    if out == start_out then return nil end
+    return out
+end
+
+--- Renders a parsed MIDI song using the SF3 soundfont.
+local function render_soundfont(song, options, sf, rate)
+    local notes = song.notes or {}
+    local initial_length = math.max(1,
+        math.ceil(((song.duration or 0) + 0.05) * rate))
+    local left, right = {}, {}
+    local capacity = initial_length
+    for i = 0, capacity - 1 do
+        left[i] = 0
+        right[i] = 0
+    end
+    local end_frame = initial_length
+    local rendered_zones = 0
+
+    local function ensure(size)
+        if size > capacity then
+            local new_capacity = size
+            if new_capacity < capacity + 1024 then
+                new_capacity = capacity + 1024
+            end
+            for i = capacity, new_capacity - 1 do
+                left[i] = 0
+                right[i] = 0
+            end
+            capacity = new_capacity
+        end
+    end
+
+    for _, note in ipairs(notes) do
+        local pitch = note.pitch
+        if pitch >= 0 and pitch <= 127 and (note.dur or 0) > 0 then
+            local velocity = clamp(note.vel or 0, 0, 1)
+            local vel_midi = math.floor(velocity * 127 + 0.5)
+            if vel_midi < 1 and velocity > 0 then vel_midi = 1 end
+            if vel_midi > 127 then vel_midi = 127 end
+
+            local bank = note.channel == 9 and 128 or 0
+            local program = note.program or 0
+            local zones = sf:getPresetZones(bank, program)
+            if not zones and bank == 128 then
+                -- Missing kits fall back to the standard drum kit.
+                zones = sf:getPresetZones(128, 0)
+            end
+
+            if zones and vel_midi > 0 then
+                local start_out = math.floor(note.t * rate + 0.5)
+                if start_out < 0 then start_out = 0 end
+                for _, zone in ipairs(zones) do
+                    if pitch >= zone.keyLo and pitch <= zone.keyHi
+                        and vel_midi >= zone.velLo and vel_midi <= zone.velHi then
+                        local pcm = sf:decodeSample(zone.sampleIndex)
+                        if pcm then
+                            local out_end = render_sf_zone(left, right, start_out,
+                                note, zone, pcm, rate, velocity, note.pan, ensure)
+                            if out_end then
+                                if out_end > end_frame then end_frame = out_end end
+                                rendered_zones = rendered_zones + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if rendered_zones == 0 then return nil end
+
+    local length = math.max(1, end_frame)
+    local peak = 0
+    local sum_sq = 0
+    for i = 0, length - 1 do
+        local l = left[i]
+        local r = right[i]
+        local al = l < 0 and -l or l
+        local ar = r < 0 and -r or r
+        if al > peak then peak = al end
+        if ar > peak then peak = ar end
+        sum_sq = sum_sq + l * l + r * r
+    end
+    local rms = math.sqrt(sum_sq / (length * 2))
+    local target_rms = 0.13
+    local gain = 1
+    if rms > 1e-6 then
+        gain = target_rms / rms
+        if peak > 0 and gain * peak > 0.9 then
+            gain = 0.9 / peak
+        end
+        if gain > 4 then gain = 4 end
+    end
+
+    local fade = math.min(math.floor(rate * 0.005), math.floor(length / 4))
+    for i = 0, length - 1 do
+        local g = gain
+        if i < fade then
+            g = g * (i / fade)
+        elseif i >= length - fade then
+            g = g * ((length - 1 - i) / fade)
+        end
+        left[i] = left[i] * g
+        right[i] = right[i] * g
+    end
+
+    return {
+        rate = rate,
+        length = length,
+        left = left,
+        right = right,
+        duration = length / rate,
+        peak = peak,
+        rms = rms,
+        gain = gain,
+    }
+end
+
+--- Renders a parsed MIDI song to stereo sample buffers.
+--- Uses the bundled SF3 soundfont when possible, with the wavetable
+--- synthesizer as a fallback for headless/non-LÖVE environments.
+---@param song table result of engine.audio.midi.load()
+---@param options table|nil { sample_rate = number, soundfont = path|table|false }
+---@return table rendered { rate, length, left, right, duration, peak }
+function synth.render(song, options)
+    options = options or {}
+    local rate = options.sample_rate or DEFAULT_SAMPLE_RATE
+
+    local sf = get_soundfont(options)
+    if sf then
+        local rendered = render_soundfont(song, options, sf, rate)
+        if rendered then return rendered end
+    end
+    return render_wavetable(song, options)
+end
+
+--- Drops cached parsed soundfonts (for asset reloads/tests).
+function synth.clear_soundfont_cache()
+    soundfont_cache = {}
 end
 
 return synth

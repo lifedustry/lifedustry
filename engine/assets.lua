@@ -91,8 +91,9 @@ function assets.load()
     assets.audios.sfx.click = love.audio.newSource("assets/audios/sfx/click.ogg", "static")
     assets.audios.music.menu = love.audio.newSource("assets/audios/music/menu.wav", "stream")
     -- One looping track per biome. Each .mid is parsed and synthesized at
-    -- runtime by engine/audio/midi_source.lua; the pre-rendered .ogg files
-    -- remain as a fallback if a MIDI cannot be rendered.
+    -- runtime by engine/audio/midi_source.lua with the bundled SF3 soundfont;
+    -- the pre-rendered .ogg files remain as a fallback if a MIDI cannot be
+    -- rendered.
     local biomes = require("src.data.biomes")
     local midi_source = require("engine.audio.midi_source")
     for _, biome in ipairs(biomes) do
