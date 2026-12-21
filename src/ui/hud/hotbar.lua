@@ -3,7 +3,8 @@
 
     Owns three LÖVE callbacks installed from hotbar.update():
       * love.keypressed  -> number keys select a slot, e toggles the inventory,
-                            c toggles crafting, a rotates the held block
+                            c toggles crafting, a drops the selected item
+                            (Ctrl+a drops the stack), r rotates the held block
       * love.wheelmoved  -> mouse wheel cycles through non-empty slots
       * love.mousepressed-> left click uses / consumes the selected item
 
@@ -22,7 +23,14 @@ local map = require("src.core.map")
 local keys = require("src.data.keys")
 local inventory_ui = require("src.ui.hud.inventory_ui")
 local crafting_ui = require("src.ui.hud.crafting_ui")
+local item_drop = require("src.core.item_drop")
 local hotbar = {}
+
+--- True while Ctrl is held (drop the whole selected stack).
+local function ctrl_down()
+    return love.keyboard and love.keyboard.isDown
+        and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl"))
+end
 
 --- Draws the held item preview at the mouse cursor.
 local function draw_held_preview()
@@ -110,8 +118,14 @@ function hotbar.update(dt)
             return
         end
 
-        -- a: rotate the next placement (rotatable blocks, e.g. the conveyor).
-        if key == "a" then
+        -- a: drop the selected item (Ctrl+a: drop the whole stack).
+        if key == keys.inventory.drop then
+            item_drop.drop_selected(ctrl_down())
+            return
+        end
+
+        -- r: rotate the next placement (rotatable blocks, e.g. the conveyor).
+        if key == keys.inventory.rotate then
             local selected = inventory.list[inventory.selected]
             local block = selected and selected.name and blocks[selected.name]
             if block and block.rotatable then

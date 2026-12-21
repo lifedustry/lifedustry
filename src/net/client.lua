@@ -128,6 +128,7 @@ local function receive_packet(data)
             server_entity_id = id,
             type = data.entity_type,
             item = data.item,
+            count = tonumber(data.count),
             x = x,
             y = y,
             target_x = x,
@@ -180,6 +181,8 @@ function client.request_spawn(args)
         x = args.x,
         y = args.y,
         rotation = args.rotation,
+        count = args.count,
+        pickup_delay = args.pickup_delay,
     }))
     return true
 end

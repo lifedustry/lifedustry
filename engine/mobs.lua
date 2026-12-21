@@ -88,10 +88,10 @@ local function create_local(args)
 end
 
 --- Requests server creation online; otherwise creates the entity locally.
+---@return table|boolean|nil entity offline, request result online
 function mobs.create(args)
     if mobs.network_client and not mobs.applying_network_state then
-        mobs.network_client.request_spawn(args)
-        return nil
+        return mobs.network_client.request_spawn(args)
     end
     return create_local(args)
 end
@@ -116,6 +116,7 @@ function mobs.apply_network_entity(args)
                 mob.held_item = args.held_item
             end
             mob.item = args.item or mob.item
+            mob.count = args.count or mob.count
             mob.username = args.username or mob.username
             mob.name = args.name or mob.name
             return mob

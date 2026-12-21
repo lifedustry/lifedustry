@@ -428,6 +428,7 @@ local function broadcast_entity(entity)
 		entity_id = entity.id,
 		entity_type = entity.type,
 		item = entity.item,
+		count = entity.count,
 		x = entity.x,
 		y = entity.y,
 		hp = entity.hp,
@@ -450,11 +451,21 @@ local function spawn_entity(args)
 	local x, y = tonumber(args.x), tonumber(args.y)
 	if not x or not y then return nil end
 
+	-- Ground items may carry a stack count and a short no-pickup delay (used
+	-- when a player drops something so it is not instantly collected again).
+	local count, pickup_delay
+	if args.type == "item" then
+		count = math.max(1, math.floor(tonumber(args.count) or 1))
+		pickup_delay = math.max(0, math.min(10, tonumber(args.pickup_delay) or 0))
+	end
+
 	server.next_entity_id = server.next_entity_id + 1
 	local entity = {
 		id = server.next_entity_id,
 		type = args.type,
 		item = args.item,
+		count = count,
+		pickup_delay = pickup_delay,
 		x = x,
 		y = y,
 		hp = definition.hp,
@@ -788,10 +799,19 @@ local function simulate_entity(entity, dt)
 		entity.x = entity.x + 60 * dt
 		entity.rotation = entity.rotation + 2 * dt
 	elseif entity.type == "item" then
-		local target, distance = nearest_player(entity.x, entity.y)
-		if target and distance and distance < 50 then
-			target.peer:send(protocol.code({ action = "pickup", item = entity.item }))
-			remove_entity(entity.id)
+		if (entity.pickup_delay or 0) > 0 then
+			-- Dropped by a player: leave it on the ground briefly.
+			entity.pickup_delay = math.max(0, entity.pickup_delay - dt)
+		else
+			local target, distance = nearest_player(entity.x, entity.y)
+			if target and distance and distance < 50 then
+				target.peer:send(protocol.code({
+					action = "pickup",
+					item = entity.item,
+					count = entity.count or 1,
+				}))
+				remove_entity(entity.id)
+			end
 		end
 	end
 end
@@ -965,6 +985,7 @@ function server.update(timeout, dt)
 					entity_id = entity.id,
 					entity_type = entity.type,
 					item = entity.item,
+					count = entity.count,
 					x = entity.x,
 					y = entity.y,
 					hp = entity.hp,
@@ -978,7 +999,15 @@ function server.update(timeout, dt)
 			if data.action == "spawn" and player then
 				local x, y = tonumber(data.x), tonumber(data.y)
 				if x and y and math.abs(x - player.x) <= 1200 and math.abs(y - player.y) <= 1200 then
-					spawn_entity({ type = data.entity_type, item = data.item, x = x, y = y, rotation = data.rotation })
+					spawn_entity({
+						type = data.entity_type,
+						item = data.item,
+						x = x,
+						y = y,
+						rotation = data.rotation,
+						count = data.count,
+						pickup_delay = data.pickup_delay,
+					})
 				end
 			elseif data.action == "place_block" then
 				place_block(event.peer, data)

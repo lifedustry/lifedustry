@@ -41,7 +41,7 @@ function dev.info()
     love.graphics.setColor(1, 1, 1)
 end
 
---- True when the held item is a rotatable block (`a` rotates it instead of
+--- True when the held item is a rotatable block (`r` rotates it instead of
 --- triggering the dev shortcuts).
 ---@return boolean
 local function holding_rotatable_block()
@@ -61,8 +61,8 @@ function dev.keycheck()
         -- (otherwise "convoyor" -> "r" would restart the game).
         if gui.is_typing() then return end
 
-        -- `a` rotates the held block: do not trigger the dev shortcuts then.
-        if key == "a" and holding_rotatable_block() then return end
+        -- `r` rotates the held block: do not trigger the dev shortcuts then.
+        if key == keys.inventory.rotate and holding_rotatable_block() then return end
 
         if key == keys.dev.farland then -- teleport to the far lands
             player.x = 1073741835

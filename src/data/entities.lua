@@ -126,17 +126,21 @@ local entities = {
             local mobs = require("engine.mobs")
             local player = require("src.core.player")
             local inventory = require("engine.inventory")
-            mobs.list[id].timer = mobs.list[id].timer + 1
-            local dx = mobs.list[id].x - player.x
-            local dy = mobs.list[id].y - player.y
-            mobs.list[id].distance = math.sqrt(dx * dx + dy * dy)
+            local item = mobs.list[id]
+            item.timer = item.timer + 1
+            local dx = item.x - player.x
+            local dy = item.y - player.y
+            item.distance = math.sqrt(dx * dx + dy * dy)
 
             -- Vertical bobbing animation (visual only: never moves the hitbox).
-            mobs.list[id].bob = math.sin(mobs.list[id].timer * 0.1) * 20
+            item.bob = math.sin(item.timer * 0.1) * 20
 
-            -- Close enough: add to the inventory and despawn.
-            if mobs.list[id].distance < 50 then
-                inventory.add(mobs.list[id].item, 1)
+            -- Dropped items cannot be vacuumed back up immediately.
+            if (item.pickup_delay or 0) > 0 then
+                item.pickup_delay = math.max(0, item.pickup_delay - (dt or 0))
+            elseif item.distance < 50 then
+                -- Close enough: add the whole ground stack and despawn.
+                inventory.add(item.item, item.count or 1)
                 mobs.delete(id)
             end
         end

@@ -15,6 +15,12 @@ keys.player.right = "d"
 -- Open/close the full inventory panel.
 keys.inventory.toggle = "e"
 
+-- Drop the selected hotbar item (Ctrl held: drop the whole stack).
+keys.inventory.drop = "a"
+
+-- Rotate the selected placeable block (conveyor, ramp, ...).
+keys.inventory.rotate = "r"
+
 -- Open/close the 2D crafting table.
 keys.crafting.toggle = "c"
 

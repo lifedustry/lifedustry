@@ -13,7 +13,7 @@
       * shape      — collision shape from src/core/collision.lua:
                        "solid" (full block) or "ramp" (slope, rotatable)
       * height     — surface height in levels (1 = one wooden block)
-      * rotatable  — can be rotated before placement (a key). A ramp with
+      * rotatable  — can be rotated before placement (r key). A ramp with
                      rotation 0 climbs towards the top of the screen.
       * hp         — damage needed to break it (sword / rock hits)
       * drops      — rewards when broken (defaults to the construction itself)

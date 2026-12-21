@@ -6,7 +6,7 @@
       * texture   — love.Image, filled in at load time by engine/assets.lua
     Optional fields:
       * layer     — "block" (ground, default) or "prop" (decor placed on top)
-      * rotatable — can be rotated before placement with a / e
+      * rotatable — can be rotated before placement with r
       * onStand   — effect applied every frame to anything standing on it
                     signature: onStand(entity, dt, rotation)
 
@@ -66,7 +66,7 @@ local blocks = {
 	convoyor = {
 		name = "convoyor",
 		type = "function",
-		rotatable = true, -- can be rotated at placement time (a / e keys)
+		rotatable = true, -- can be rotated at placement time (r key)
 		speed = 120,      -- pixels per second
 		-- Movement direction depends on the rotation:
 		-- 0 = up, 1 = right, 2 = down, 3 = left.
