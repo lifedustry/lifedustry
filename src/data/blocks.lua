@@ -22,7 +22,7 @@
       * pickup       — item key collected by hand when walking over the prop
       * pickup_min   — minimum pickup amount (default 1)
       * pickup_max   — maximum pickup amount (default pickup_min)
-      * drops        — list of { item, min, max } rewards for harvest/break
+      * drops        — list of { item, min, max, chance? } rewards for harvest/break
       * crop         — crop key from src/data/crops.lua (crop growth stages)
       * crop_stage   — 1-based growth stage index of a crop prop
       * harvest      — true on the final crop stage, or on hand-harvestable props
@@ -88,13 +88,18 @@ local blocks = {
 	},
 	-- Prop layer: placed on top of the ground block without replacing it.
 	-- Tree canopy seen from above; drawn above the player so you walk under it.
+	-- Breaking it gives sticks and sometimes apples; trees also drop apples on
+	-- the ground over time (src/core/falling_apples.lua).
 	tree = {
 		name = "tree",
 		layer = "prop",
 		above_player = true,
 		scale = 1.5, -- 96 px wide crown on a 64 px tile
 		hp = 30,     -- broken after 3 rock hits or 2 sword hits
-		drops = { { item = "stick", min = 1, max = 2 } },
+		drops = {
+			{ item = "stick", min = 1, max = 2 },
+			{ item = "apple", min = 1, max = 2, chance = 0.35 },
+		},
 	},
 	-- Ground prop seen from above; drawn below the player like a floor detail.
 	bush = {

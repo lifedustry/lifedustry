@@ -9,6 +9,9 @@
       * id      — stable identifier used for debugging/inspection
       * noises  — { temperature = {min, max}, height = {min, max} }
       * floor   — ground block key from src/data/blocks.lua
+      * icon    — texture key shown in the biome-change notification
+      * music   — track key in assets.audios.music (optional)
+      * music_file — .mid source for that track, synthesized at runtime (optional)
       * mob     — mob type associated with the biome (optional)
       * props   — optional list of prop generation rules evaluated with 2D
         Perlin gradient noise. Each rule:
@@ -25,7 +28,7 @@ local biomes = {}
 
 biomes.config = {
     -- Noise scales widened x30 so each biome spans ~30x more tiles.
-    height_scale = 480,
+    height_scale = 240,
     temperature_scale = 960,
     -- Prop Perlin noise features are enlarged x5 so patches span more tiles.
     prop_noise_scale = 5,
@@ -42,6 +45,9 @@ biomes[1] = {
     },
     mob = "chicken",
     floor = "grass",
+    icon = "grass",
+    music = "meadow",
+    music_file = "assets/audios/music/meadow.mid",
     default = true,
     props = {
         {
@@ -71,6 +77,9 @@ biomes[2] = {
     },
     mob = "ball",
     floor = "sand",
+    icon = "sand",
+    music = "desert",
+    music_file = "assets/audios/music/SoffQoffWord - Glide Toward The Sky [Life V1].mid",
     props = {
         {
             block = "rock",
@@ -94,6 +103,9 @@ biomes[3] = {
     },
     mob = "snowman",
     floor = "snow",
+    icon = "snow",
+    music = "tundra",
+    music_file = "assets/audios/music/tundra.mid",
     props = {
         {
             block = "tree",
@@ -122,6 +134,9 @@ biomes[4] = {
     },
     mob = "fish",
     floor = "water",
+    icon = "water",
+    music = "wetland",
+    music_file = "assets/audios/music/wetland.mid",
 }
 
 -- High rocky biome: stone ground with extra rocks, pebbles and no mobs.
@@ -133,6 +148,9 @@ biomes[5] = {
     },
     mob = "run",
     floor = "stone",
+    icon = "stone",
+    music = "rockland",
+    music_file = "assets/audios/music/rockland.mid",
     props = {
         {
             block = "rock",

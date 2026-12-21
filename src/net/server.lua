@@ -14,6 +14,8 @@ local block_definitions = require("src.data.blocks")
 local crops = require("src.data.crops")
 local gathering = require("src.core.gathering")
 local worldgen = require("src.core.worldgen")
+local spawning = require("src.core.spawning")
+local falling_apples = require("src.core.falling_apples")
 local collision = require("src.core.collision")
 local TILE_SIZE = 64
 
@@ -461,6 +463,7 @@ local function spawn_entity(args)
 		timer = 0,
 		goal_timer = 0,
 		target_id = tonumber(args.target_id),
+		natural = args.natural and true or nil,
 	}
 	server.entities[entity.id] = entity
 	broadcast_entity(entity)
@@ -841,6 +844,41 @@ local function simulate(dt)
 		if entity then simulate_entity(entity, delta) end
 	end
 
+	-- Natural spawning: keep mobs around connected players and remove the
+	-- ones left far behind as the group travels across the world.
+	local stale = {}
+	for id, entity in pairs(server.entities) do
+		if entity.natural then
+			local _, distance = nearest_player(entity.x, entity.y)
+			if not distance or distance > 4000 then stale[#stale + 1] = id end
+		end
+	end
+	for _, id in ipairs(stale) do remove_entity(id) end
+
+	local count = 0
+	for _, entity in pairs(server.entities) do
+		if entity.natural then count = count + 1 end
+	end
+	local players = {}
+	for _, player in pairs(server.player) do
+		if player.initialized and player.hp and player.hp > 0 then
+			players[#players + 1] = player
+		end
+	end
+	if #players > 0 then
+		local center = players[math.random(#players)]
+		spawning.update(delta, server.seed, center.x, center.y, count, function(args)
+			args.natural = true
+			spawn_entity(args)
+		end)
+		falling_apples.update(delta, center.x, center.y, function(ix, iy)
+			local _, _, prop = get_tile(ix, iy)
+			return prop
+		end, function(args)
+			spawn_entity(args)
+		end)
+	end
+
 	server.snapshot_timer = server.snapshot_timer + delta
 	if server.snapshot_timer >= 1 / 20 then
 		server.snapshot_timer = 0
@@ -889,6 +927,8 @@ function server.start(seed, address, port)
 	server.snapshot_timer = 0
 	server.map_edits = {}
 	server.sent_tiles = {}
+	spawning.reset()
+	falling_apples.reset()
 	return true
 end
 

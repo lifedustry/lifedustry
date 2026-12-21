@@ -15,6 +15,8 @@ local blocks = require("src.data.blocks")
 local crops = require("src.data.crops")
 local gathering = require("src.core.gathering")
 local worldgen = require("src.core.worldgen")
+local spawning = require("src.core.spawning")
+local falling_apples = require("src.core.falling_apples")
 local screen = require("engine.screen")
 local mobs = require("engine.mobs")
 local assets = require("engine.assets")
@@ -76,6 +78,8 @@ function map.reset(seed)
     map.seed = tonumber(seed)
     pending_pickups = {}
     pending_harvests = {}
+    spawning.reset()
+    falling_apples.reset()
 end
 
 --- Writes a block into the layer declared by its definition (or `layer`).
@@ -516,6 +520,40 @@ function map.update(camera_x, camera_y, dt)
                 getOrGenerateTile(ix, iy)
             end
         end
+
+        -- Offline fallback: the server normally owns natural spawning. When
+        -- no server is running, spawn locally around the player instead.
+        for i = #mobs.list, 1, -1 do
+            local mob = mobs.list[i]
+            if mob.natural then
+                local dx, dy = mob.x - player.x, mob.y - player.y
+                if dx * dx + dy * dy > 4000 * 4000 then
+                    mobs.delete(i)
+                end
+            end
+        end
+        local natural_count = 0
+        for _, mob in ipairs(mobs.list) do
+            if mob.natural then natural_count = natural_count + 1 end
+        end
+        -- The local client is not connected in this fallback, so bypass the
+        -- network request path and create entities right away.
+        local function spawn_offline(args)
+            local previous_client = mobs.network_client
+            mobs.network_client = nil
+            mobs.create(args)
+            mobs.network_client = previous_client
+        end
+        spawning.update(dt, map.seed, player.x, player.y, natural_count, function(args)
+            args.natural = true
+            spawn_offline(args)
+        end)
+
+        -- Apples occasionally fall from trees around the player.
+        local function prop_at(ix, iy)
+            return map.props[ix .. "," .. iy] or nil
+        end
+        falling_apples.update(dt, player.x, player.y, prop_at, spawn_offline)
     end
 
     -- Applies the effect of the block standing under `entity` (e.g. a

@@ -11,6 +11,7 @@ local gui = require("engine.gui")
 local SceneManager = require("engine.scene_manager")
 local assets = require("engine.assets")
 local game_online = require("src.core.scenes.game.game_online")
+local biome_music = require("src.core.biome_music")
 local client = require("src.net.client")
 local server = require("src.net.server")
 
@@ -19,6 +20,7 @@ local gameover = {}
 --- Builds the two buttons and resets the cat rotation.
 function gameover.load()
 	gui.reset()
+	biome_music.stop()
 	gui.add({type = "button",
 			text = locales.texts.respawn,
 			w = 230,

@@ -90,6 +90,36 @@ function assets.load()
     assets.audios.sfx.swing = love.audio.newSource("assets/audios/sfx/swing.wav", "static")
     assets.audios.sfx.click = love.audio.newSource("assets/audios/sfx/click.ogg", "static")
     assets.audios.music.menu = love.audio.newSource("assets/audios/music/menu.wav", "stream")
+    -- One looping track per biome. Each .mid is parsed and synthesized at
+    -- runtime by engine/audio/midi_source.lua; the pre-rendered .ogg files
+    -- remain as a fallback if a MIDI cannot be rendered.
+    local biomes = require("src.data.biomes")
+    local midi_source = require("engine.audio.midi_source")
+    for _, biome in ipairs(biomes) do
+        local key = biome.music
+        if key and not assets.audios.music[key] then
+            local source
+            if biome.music_file then
+                local ok
+                ok, source = pcall(midi_source.load, biome.music_file)
+                if not ok then
+                    print("assets: MIDI render failed for " .. key .. ": " .. tostring(source))
+                    source = nil
+                end
+            end
+            if source then
+                assets.audios.music[key] = source
+            else
+                local ok, fallback = pcall(love.audio.newSource,
+                    "assets/audios/music/" .. key .. ".ogg", "stream")
+                if ok then
+                    assets.audios.music[key] = fallback
+                else
+                    print("assets: no music available for " .. key .. ": " .. tostring(fallback))
+                end
+            end
+        end
+    end
     assets.audios.sfx.crunch = love.audio.newSource("assets/audios/sfx/crunch.wav", "static")
     assets.audios.sfx.hit = love.audio.newSource("assets/audios/sfx/hit.wav", "static")
 

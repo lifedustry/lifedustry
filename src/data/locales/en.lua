@@ -19,6 +19,13 @@ local en = {
     respawn = "Respawn"
     
 }
+en.biomes = {
+    meadow = "The Meadow",
+    beach = "The Desert",
+    tundra = "The Tundra",
+    wetland = "The Wetland",
+    rockland = "The Rocklands"
+}
 en.funfact = {
     "Also play terraria !",
     "Hi, it's me Chocolife13, Welcome",

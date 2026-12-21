@@ -12,6 +12,7 @@ local mobs = require("engine.mobs")
 local camera = require("src.core.camera")
 local screen = require("engine.screen")
 local hud = require("src.ui.hud.hud")
+local biome_music = require("src.core.biome_music")
 local gui = require("engine.gui")
 local event = require("src.core.event")
 local time = require("src.core.time")
@@ -54,6 +55,8 @@ function game.load()
         map.seed = nil -- wait for the server to send the real seed
     end
     gui.reset()
+    hud.reset()
+    biome_music.reset()
     game.timeStop = false
     assets.audios.music.menu:stop()
     command.load()
@@ -91,6 +94,7 @@ function game.update(dt)
     if map.seed then
         camera.update(dt)
     end
+    biome_music.update(dt)
     hud.update(dt)
     command.update()
 end

@@ -1,7 +1,8 @@
 --[[
     gathering.lua — shared drop/pickup roll helpers for gatherable props.
 
-    `drops` entries are `{ item = key, min = n, max = n }`. Pickups use the
+    `drops` entries are `{ item = key, min = n, max = n, chance = p? }` where
+    the optional `chance` is a probability between 0 and 1. Pickups use the
     prop definition's `pickup`, `pickup_min` and `pickup_max` fields.
 ]]
 
@@ -31,9 +32,16 @@ function gathering.roll_drops(definition, random)
     if not definition or not definition.drops then return result end
     for _, drop in ipairs(definition.drops) do
         if drop and drop.item then
-            local count = roll(random, drop.min or 1, drop.max or drop.min or 1)
-            if count > 0 then
-                result[#result + 1] = { item = drop.item, count = count }
+            local allowed = true
+            if drop.chance then
+                local random_fn = random or math.random
+                allowed = (random_fn(0, 10000) / 10000) <= drop.chance
+            end
+            if allowed then
+                local count = roll(random, drop.min or 1, drop.max or drop.min or 1)
+                if count > 0 then
+                    result[#result + 1] = { item = drop.item, count = count }
+                end
             end
         end
     end
