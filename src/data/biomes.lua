@@ -82,6 +82,11 @@ biomes[2] = {
     music_file = "assets/audios/music/SoffQoffWord - Glide Toward The Sky [Life V1].mid",
     props = {
         {
+            block = "cactus",
+            cluster = {scale = 4.5, min = 0.64},
+            scatter = {scale = 2.0, min = 0.54},
+        },
+        {
             block = "rock",
             cluster = {scale = 5, min = 0.80},
             scatter = {scale = 2, min = 0.62},

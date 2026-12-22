@@ -9,6 +9,9 @@
       * rotatable — can be rotated before placement with r
       * onStand   — effect applied every frame to anything standing on it
                     signature: onStand(entity, dt, rotation)
+      * damage    — contact damage dealt to anything standing on the tile
+                    (works on ground blocks and props, see src/core/hazards.lua)
+      * damage_cooldown — seconds between two contact damage ticks (default 0.8)
 
     Props live in their own map layer, so a tree can sit on top of a grass
     tile without replacing it. Props are drawn in two passes:
@@ -63,6 +66,18 @@ local blocks = {
 	snow = {
 		name = "snow",
 	},
+	-- Crafted cactus ground blocks: walking on them pricks the mover.
+	cactus_block = {
+		name = "cactus_block",
+		damage = 10,
+		damage_cooldown = 0.8,
+	},
+	-- Crafted cactus floor: softer contact damage, shorter cooldown.
+	cactus_floor = {
+		name = "cactus_floor",
+		damage = 6,
+		damage_cooldown = 0.6,
+	},
 	convoyor = {
 		name = "convoyor",
 		type = "function",
@@ -99,6 +114,21 @@ local blocks = {
 		drops = {
 			{ item = "stick", min = 1, max = 2 },
 			{ item = "apple", min = 1, max = 2, chance = 0.35 },
+		},
+	},
+	-- Wild desert cactus: grows naturally in the beach/desert biome, hurts
+	-- anything stepping on it and yields cactus when chopped.
+	cactus = {
+		name = "cactus",
+		layer = "prop",
+		anchor = "bottom",
+		above_player = true,
+		scale = 1.0,
+		hp = 20,
+		damage = 8,
+		damage_cooldown = 0.9,
+		drops = {
+			{ item = "cactus", min = 1, max = 1 },
 		},
 	},
 	-- Ground prop seen from above; drawn below the player like a floor detail.

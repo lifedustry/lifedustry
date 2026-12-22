@@ -79,6 +79,23 @@ items = {
         isConsumable = false,
         type = "block"
     },
+    -- Cactus material and its crafted placeable blocks. Harvested wild cacti
+    -- drop `cactus`; recipes turn it into a damaging block or floor.
+    cactus = {
+        name = "Cactus",
+        isConsumable = true,
+        type = "block"
+    },
+    cactus_block = {
+        name = "Cactus Block",
+        isConsumable = true,
+        type = "block"
+    },
+    cactus_floor = {
+        name = "Cactus Floor",
+        isConsumable = true,
+        type = "block"
+    },
     -- Prop-layer decorations: placed on top of the ground block.
     tree = {
         name = "Tree",

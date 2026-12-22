@@ -17,6 +17,8 @@ local worldgen = require("src.core.worldgen")
 local spawning = require("src.core.spawning")
 local falling_apples = require("src.core.falling_apples")
 local collision = require("src.core.collision")
+local hazards = require("src.core.hazards")
+local voice_codec = require("src.core.voice_codec")
 local TILE_SIZE = 64
 
 local server = {
@@ -25,6 +27,7 @@ local server = {
 	next_player_id = 0,
 	next_entity_id = 0,
 	snapshot_timer = 0,
+	clock = 0,
 	map_edits = {},
 	sent_tiles = {},
 	port = nil,
@@ -666,14 +669,58 @@ local function teleport_player(peer, data)
 	sync_map(peer, player, 16, 12)
 end
 
-local function apply_entity_damage(peer, data)
-	local player = server.player[peer]
-	local entity = server.entities[tonumber(data.entity_id)]
-	local amount = math.min(10, math.max(0, tonumber(data.amount) or 0))
-	if not player or not player.initialized or not entity or not entity.hp or amount == 0 then return end
-	local dx, dy = player.x - entity.x, player.y - entity.y
-	if dx * dx + dy * dy > 100 * 100 then return end
+local VOICE_REFILL_PER_SECOND = 50
+local VOICE_MAX_TOKENS = 50
 
+local function allow_voice_packet(player)
+	local now = server.clock or 0
+	local last = player.voice_time or now
+	local tokens = (player.voice_tokens or VOICE_MAX_TOKENS)
+		+ math.max(0, now - last) * VOICE_REFILL_PER_SECOND
+	if tokens > VOICE_MAX_TOKENS then tokens = VOICE_MAX_TOKENS end
+	player.voice_time = now
+	if tokens < 1 then
+		player.voice_tokens = tokens
+		return false
+	end
+	player.voice_tokens = tokens - 1
+	return true
+end
+
+--- Relays a proximity voice frame from one player to nearby listeners.
+local function relay_voice(peer, data)
+	local player = server.player[peer]
+	if not player or not player.initialized then return end
+	if not player.hp or player.hp <= 0 then return end
+	if not player.x or not player.y then return end
+
+	local audio = data.audio
+	if type(audio) == "number" then audio = tostring(audio) end
+	if not voice_codec.valid_audio_payload(audio) then return end
+	if not allow_voice_packet(player) then return end
+
+	local encoded = protocol.code({
+		action = "voice",
+		id = player.id,
+		audio = audio,
+	})
+	local range_sq = voice_codec.RANGE * voice_codec.RANGE
+	for other_peer, other in pairs(server.player) do
+		if other_peer ~= peer and other.initialized and other.peer
+			and other.hp and other.hp > 0 and other.x and other.y then
+			local dx = other.x - player.x
+			local dy = other.y - player.y
+			if dx * dx + dy * dy <= range_sq then
+				other_peer:send(encoded)
+			end
+		end
+	end
+end
+
+--- Applies authoritative damage to a server entity, spawning loot and
+--- removing it when its HP reaches 0.
+local function damage_entity(entity, amount)
+	if not entity or not entity.hp or amount <= 0 then return end
 	entity.hp = entity.hp - amount
 	if entity.hp <= 0 then
 		if entity.type == "snowman" then
@@ -700,6 +747,24 @@ local function apply_entity_damage(peer, data)
 	else
 		broadcast_entity(entity)
 	end
+end
+
+local function apply_entity_damage(peer, data)
+	local player = server.player[peer]
+	local entity = server.entities[tonumber(data.entity_id)]
+	local amount = math.min(10, math.max(0, tonumber(data.amount) or 0))
+	if not player or not player.initialized or not entity or not entity.hp or amount == 0 then return end
+	local dx, dy = player.x - entity.x, player.y - entity.y
+	if dx * dx + dy * dy > 100 * 100 then return end
+
+	damage_entity(entity, amount)
+end
+
+--- Returns the ground and prop block definitions at a world position.
+local function hazard_defs_at(x, y)
+	local ix, iy = math.floor(x / TILE_SIZE), math.floor(y / TILE_SIZE)
+	local ground, _, prop = get_tile(ix, iy)
+	return block_definitions[ground], prop and block_definitions[prop]
 end
 
 local function simulate_entity(entity, dt)
@@ -856,12 +921,33 @@ end
 
 local function simulate(dt)
 	local delta = math.max(0, math.min(tonumber(dt) or 1 / 60, 0.25))
+	server.clock = (server.clock or 0) + delta
 	grow_crops(delta)
 	local ids = {}
 	for id in pairs(server.entities) do ids[#ids + 1] = id end
 	for _, id in ipairs(ids) do
 		local entity = server.entities[id]
-		if entity then simulate_entity(entity, delta) end
+		if entity then
+			simulate_entity(entity, delta)
+			if server.entities[id] and entity.hp then
+				local ground_def, prop_def = hazard_defs_at(entity.x, entity.y)
+				hazards.tick(entity, delta, ground_def, prop_def, function(amount)
+					damage_entity(entity, amount)
+				end)
+			end
+		end
+	end
+
+	-- Contact hazards hurt players standing on cactus blocks, cactus floors
+	-- or wild cacti. damage_player() sends the authoritative player_damage.
+	for _, player in pairs(server.player) do
+		if player.initialized and player.hp and player.hp > 0
+			and player.x and player.y then
+			local ground_def, prop_def = hazard_defs_at(player.x, player.y)
+			hazards.tick(player, delta, ground_def, prop_def, function(amount)
+				damage_player(player, amount)
+			end)
+		end
 	end
 
 	-- Natural spawning: keep mobs around connected players and remove the
@@ -941,10 +1027,11 @@ function server.start(seed, address, port)
 	server.port = bound_port
 	server.is_lan = host.address ~= nil
 		and host.address ~= "127.0.0.1" and host.address ~= "::1"
-	server.seed = tonumber(seed) or 123
+	server.seed = worldgen.normalize_seed(seed ~= nil and seed or 123)
 	server.entities = {}
 	server.next_entity_id = 0
 	server.snapshot_timer = 0
+	server.clock = 0
 	server.map_edits = {}
 	server.sent_tiles = {}
 	spawning.reset()
@@ -1031,6 +1118,8 @@ function server.update(timeout, dt)
 				heal_player(event.peer, data)
 			elseif data.action == "teleport" then
 				teleport_player(event.peer, data)
+			elseif data.action == "voice" then
+				relay_voice(event.peer, data)
 			elseif player then
 				local x, y = tonumber(data.x), tonumber(data.y)
 				if x and y then
@@ -1111,6 +1200,7 @@ function server.stop()
 	server.next_player_id = 0
 	server.next_entity_id = 0
 	server.snapshot_timer = 0
+	server.clock = 0
 	server.map_edits = {}
 	server.sent_tiles = {}
 end

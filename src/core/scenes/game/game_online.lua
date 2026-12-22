@@ -42,7 +42,7 @@ function game.load()
             client.connect()
         else
             client.disconnect()
-            map.seed = game.singleplayer_seed
+            map.reset(game.singleplayer_seed)
         end
     else
         server.stop()

@@ -29,6 +29,8 @@ local function remove_remote_player(id)
         end
     end
     client.remote_players[id] = nil
+    local ok, voice = pcall(require, "src.net.voice")
+    if ok and voice and voice.remove_player then voice.remove_player(id) end
 end
 
 local function clear_remote_players()
@@ -169,6 +171,9 @@ local function receive_packet(data)
         end
     elseif data.action == "command_message" then
         print(tostring(data.message or ""))
+    elseif data.action == "voice" then
+        local ok, voice = pcall(require, "src.net.voice")
+        if ok and voice and voice.receive then voice.receive(data) end
     end
 end
 
@@ -308,6 +313,16 @@ function client.request_harvest_crop(ix, iy)
     return true
 end
 
+--- Sends an encoded proximity-voice frame to the server for relay.
+function client.send_voice(audio)
+    if not client.connected or not client.server then return false end
+    client.server:send(protocol.code({
+        action = "voice",
+        audio = audio,
+    }))
+    return true
+end
+
 --- Asks the server to apply axe damage to a prop (tree). The server owns the
 --- remaining HP and answers with `prop_hp` or `prop_remove`.
 function client.request_damage_prop(ix, iy, amount)
@@ -342,10 +357,14 @@ function client.disconnect()
     client.sent_initial = false
     clear_remote_players()
     clear_remote_entities()
+    local ok, voice = pcall(require, "src.net.voice")
+    if ok and voice and voice.reset then voice.reset() end
 end
 
 --- Polls the network and reacts to connection/server events.
 function client.update(dt)
+    local ok_voice, voice = pcall(require, "src.net.voice")
+    if ok_voice and voice and voice.update then voice.update(dt) end
     if not client.host then return end
 
     -- Timeout 0: non-blocking. A failure means the host is unusable.
@@ -369,6 +388,10 @@ function client.update(dt)
             client.connected = false
             clear_remote_players()
             clear_remote_entities()
+            local ok_voice, voice_module = pcall(require, "src.net.voice")
+            if ok_voice and voice_module and voice_module.reset then
+                voice_module.reset()
+            end
         end
         if event.type == "receive" then
             receive_packet(protocol.decode(event.data))

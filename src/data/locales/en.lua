@@ -16,8 +16,10 @@ local en = {
     Press_Escape_to_go_back = "Press escape to escape",
     game_over = "Game Over",
     quit = "Quit",
-    respawn = "Respawn"
-    
+    respawn = "Respawn",
+    voice_on = "Microphone: on",
+    voice_off = "Microphone: off",
+    voice_unavailable = "Microphone unavailable"
 }
 en.biomes = {
     meadow = "The Meadow",

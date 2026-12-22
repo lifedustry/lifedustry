@@ -24,6 +24,7 @@ local player = require("src.core.player")
 local time = require("src.core.time")
 local healthbar = require("src.ui.healthbar")
 local collision = require("src.core.collision")
+local hazards = require("src.core.hazards")
 
 local map = {}
 
@@ -75,7 +76,7 @@ function map.reset(seed)
     map.prop_rotation = {}
     map.prop_hp = {}
     map.crop_timers = {}
-    map.seed = tonumber(seed)
+    map.seed = seed ~= nil and worldgen.normalize_seed(seed) or nil
     pending_pickups = {}
     pending_harvests = {}
     spawning.reset()
@@ -569,6 +570,31 @@ function map.update(camera_x, camera_y, dt)
     if not mobs.network_client then
         for _, mob in ipairs(mobs.list) do
             apply_block(mob)
+        end
+    end
+
+    -- Contact hazards (cactus blocks, floors and wild cacti). Online, the
+    -- authoritative server applies the damage and sends player_damage.
+    local function block_defs_at(entity)
+        local key = math.floor(entity.x / TileSize) .. "," .. math.floor(entity.y / TileSize)
+        local ground_name = map.world[key]
+        local prop_name = map.props[key]
+        return ground_name and blocks[ground_name],
+            prop_name and blocks[prop_name]
+    end
+    if not server_connected then
+        local ground_def, prop_def = block_defs_at(player)
+        hazards.tick(player, dt, ground_def, prop_def, function(amount)
+            player.hit(amount)
+        end)
+        for index = #mobs.list, 1, -1 do
+            local mob = mobs.list[index]
+            if mob.hp then
+                local mob_ground, mob_prop = block_defs_at(mob)
+                hazards.tick(mob, dt, mob_ground, mob_prop, function(amount)
+                    mobs.damage(index, amount)
+                end)
+            end
         end
     end
 

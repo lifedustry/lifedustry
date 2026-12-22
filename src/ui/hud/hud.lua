@@ -11,6 +11,7 @@ local hpbar = require("src.ui.hud.hpbar")
 local inventory_ui = require("src.ui.hud.inventory_ui")
 local crafting_ui = require("src.ui.hud.crafting_ui")
 local biome_notifier = require("src.ui.hud.biome_notifier")
+local voice_button = require("src.ui.hud.voice_button")
 
 local hud = {}
 
@@ -21,6 +22,7 @@ function hud.draw()
     inventory_ui.draw()
     crafting_ui.draw()
     biome_notifier.draw()
+    voice_button.draw()
 end
 
 --- Updates every HUD widget.
@@ -30,11 +32,13 @@ function hud.update(dt)
     inventory_ui.update(dt)
     crafting_ui.update(dt)
     biome_notifier.update(dt)
+    voice_button.update(dt)
 end
 
 --- Resets transient HUD state (called when a new game session starts).
 function hud.reset()
     biome_notifier.reset()
+    voice_button.reset()
 end
 
 return hud

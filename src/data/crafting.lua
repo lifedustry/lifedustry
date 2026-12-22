@@ -78,5 +78,7 @@ crafting.add("grass", "rock", "turnip_seeds", 3) -- farm seeds
 crafting.add("wheat", "water", "bread")          -- farm food
 crafting.add("stick", "pebble", "wood_block", 1, 4, 1)     -- planks pegged together
 crafting.add("wood_block", "bush", "wood_ramp", 2, 2, 1)   -- logs lashed with vines
+crafting.add("cactus", "sand", "cactus_block", 2, 1, 1)     -- packed cactus blocks
+crafting.add("cactus", "stone", "cactus_floor", 4, 1, 1)    -- woven cactus floor
 
 return crafting
